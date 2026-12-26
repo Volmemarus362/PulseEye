@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.1/PulseEye-4.0.1-win-x64.zip",
-      "hash": "47505ff80e9c9ca695ef05b678b3f59fc2f1c870e78edd35a09c69573a84dff8",
+      "hash": "d0349f0bbe3406dc0ff62550519f4390582bdc86df2f6b900ba083f63a690656",
       "extract_dir": "PulseEye-4.0.1-win-x64"
     }
   },
