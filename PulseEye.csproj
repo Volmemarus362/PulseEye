@@ -11,7 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>PulseEye</AssemblyName>
     <RootNamespace>PulseEye</RootNamespace>
-    <Version>4.0.0</Version>
+    <Version>4.0.1</Version>
     <Product>PulseEye</Product>
     <AssemblyTitle>PulseEye — системный монитор</AssemblyTitle>
     <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
@@ -33,6 +33,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="FeatureTests" />
+    <InternalsVisibleTo Include="UpdaterTests" />
   </ItemGroup>
 
   <!-- WinForms нужен только для трея; его глобальные using конфликтуют с WPF-типами. -->

@@ -9,7 +9,7 @@ static void Check(bool condition, string name)
 }
 
 Version current = UpdateService.CurrentVersion;
-    Check(UpdateCheckResult.Format(current) == "4.0.0", "assembly version is 4.0.0: " + current);
+    Check(UpdateCheckResult.Format(current) == "4.0.1", "assembly version is 4.0.1: " + current);
 Version next = new(current.Major, current.Minor + 1, 0);
 string nextTag = "v" + UpdateCheckResult.Format(next);
 Check(UpdateService.TryParseTag("v2.5.1-beta", out var parsed) && parsed == new Version(2, 5, 1), "prerelease tag strips suffix");
@@ -40,11 +40,53 @@ Check(missing.Ok && missing.UpdateAvailable && missing.Installer == null && miss
 var bad = UpdateService.ParseReleaseJson("not json", current);
 Check(!bad.Ok && bad.Message.Length > 0, "malformed json returns friendly error");
 
+// Запасной путь при лимите REST API: проверка по ленте releases.atom (обычный веб-запрос GitHub).
+string feed = $"""
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en-US">
+  <entry>
+    <id>tag:github.com,2008:Repository/1/{nextTag}</id>
+    <link rel="alternate" type="text/html" href="https://github.com/Volmemarus362/PulseEye/releases/tag/{nextTag}"/>
+    <title>PulseEye {UpdateCheckResult.Format(next)}</title>
+    <content type="html">&lt;h1&gt;Notes&lt;/h1&gt;</content>
+  </entry>
+</feed>
+""";
+var fromFeed = UpdateService.ParseReleasesFeed(feed, current);
+Check(fromFeed.Ok && fromFeed.UpdateAvailable && fromFeed.LatestVersion == next, "atom feed: newer release detected");
+Check(fromFeed.Installer?.Name == $"PulseEye-Setup-{UpdateCheckResult.Format(next)}.exe", "atom feed: installer asset name");
+Check(fromFeed.Installer?.DownloadUrl == $"https://github.com/Volmemarus362/PulseEye/releases/download/{nextTag}/PulseEye-Setup-{UpdateCheckResult.Format(next)}.exe", "atom feed: installer URL points to release download");
+Check(fromFeed.Checksums?.DownloadUrl == $"https://github.com/Volmemarus362/PulseEye/releases/download/{nextTag}/SHA256SUMS.txt", "atom feed: checksum URL points to release download");
+Check(UpdateService.IsTrustedDownloadUrl(fromFeed.Installer?.DownloadUrl) && UpdateService.IsTrustedDownloadUrl(fromFeed.Checksums?.DownloadUrl), "atom feed: download URLs are trusted");
+Check(fromFeed.ReleaseUrl == $"https://github.com/Volmemarus362/PulseEye/releases/tag/{nextTag}", "atom feed: release page link");
+Check(fromFeed.ReleaseTitle == $"PulseEye {UpdateCheckResult.Format(next)}", "atom feed: release title");
+var sameFeed = UpdateService.ParseReleasesFeed(feed, next);
+Check(sameFeed.Ok && !sameFeed.UpdateAvailable, "atom feed: same version is not an update");
+var badFeed = UpdateService.ParseReleasesFeed("<feed>not atom", current);
+Check(!badFeed.Ok, "atom feed: malformed XML returns friendly error");
+var foreignFeed = UpdateService.ParseReleasesFeed("""<feed xmlns="http://www.w3.org/2005/Atom"><entry><link rel="alternate" href="https://evil.example/Volmemarus362/PulseEye/releases/tag/v9.9.9"/><title>x</title></entry></feed>""", current);
+Check(foreignFeed.Ok && foreignFeed.Installer?.DownloadUrl.StartsWith("https://github.com/Volmemarus362/PulseEye/releases/download/") == true && UpdateService.IsTrustedDownloadUrl(foreignFeed.Installer?.DownloadUrl), "atom feed: foreign link does not redirect downloads");
+var noTag = UpdateService.ParseReleasesFeed("""<feed xmlns="http://www.w3.org/2005/Atom"><entry><link rel="alternate" href="https://github.com/Volmemarus362/PulseEye/releases"/></entry></feed>""", current);
+Check(!noTag.Ok, "atom feed: feed without a release tag is rejected");
+
 if (!args.Contains("--offline"))
 {
     var live = await UpdateService.CheckAsync();
     Console.WriteLine("LIVE " + live.Ok + " | " + live.Message + " | " + live.ReleaseUrl);
     Check(live.Ok && live.LatestVersion != null, "live GitHub latest release request succeeded");
+    // Запасной путь: API отвечает ошибкой (как при исчерпанном лимите), а лента релизов — работает.
+    UpdateService.ReleaseApiUrl = UpdateService.LatestReleaseApi + "-unavailable";
+    try
+    {
+        var fallback = await UpdateService.CheckAsync();
+        Console.WriteLine("LIVE FALLBACK " + fallback.Ok + " | " + fallback.Message + " | " + fallback.ReleaseUrl);
+        Check(fallback.Ok && fallback.LatestVersion != null && fallback.Installer?.DownloadUrl.StartsWith("https://github.com/Volmemarus362/PulseEye/releases/download/") == true,
+            "live fallback via releases.atom feed works when API fails");
+    }
+    finally
+    {
+        UpdateService.ReleaseApiUrl = UpdateService.LatestReleaseApi;
+    }
     if (live.UpdateAvailable && live.Installer != null)
     {
         try
