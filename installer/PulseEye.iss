@@ -1,7 +1,7 @@
 ; Inno Setup 6 — установщик PulseEye для Windows 10/11 x64.
-; Сборка: ISCC.exe /DMyAppVersion=4.0.0 installer\PulseEye.iss (публикация должна уже лежать в publish\)
+; Сборка: ISCC.exe /DMyAppVersion=4.0.1 installer\PulseEye.iss (публикация должна уже лежать в publish\)
 #ifndef MyAppVersion
-#define MyAppVersion "4.0.0"
+#define MyAppVersion "4.0.1"
 #endif
 #define MyAppName "PulseEye"
 #define MyAppExeName "PulseEye.exe"

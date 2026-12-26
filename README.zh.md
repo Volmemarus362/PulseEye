@@ -6,6 +6,11 @@
 
 > **反作弊提示：** PulseEye 不注入游戏进程。FPS/帧时间来自 Windows ETW 和 Intel PresentMon，硬件访问通过 LibreHardwareMonitor/PawnIO。这样可降低冲突风险，但不能保证所有反作弊系统都兼容；是否允许相关驱动由各游戏厂商决定。
 
+### PulseEye 4.0.1 新功能
+
+- **更新检查不再受 GitHub 请求限制影响。** “检查更新”仍会先请求 GitHub Releases API；如果 GitHub 返回请求过多或暂时不可用，程序会自动读取仓库的 `releases.atom` 发布订阅源（普通网页请求，不消耗 API 配额），并显示同一新版本、安装包和 `SHA256SUMS.txt`。无需令牌或登录。
+- **验证：** 776/776 项功能测试通过、4.0.1 离线 UpdaterTests，以及新增的 Atom 订阅源解析检查（包括防止外部链接）、Release 构建和 Inno Setup 安装包。
+
 ### PulseEye 4.0.0 新功能
 
 - **视觉改进。** 新的矢量标志（蓝色圆角方块、白色眼睛、琥珀色心电波）用于各主题标题栏、紧凑条和任务栏迷你条；程序、安装包、托盘和快捷方式图标全部更新。标志配色会随主题（Obsidian、Ember、Paper 等）调整。

@@ -6,6 +6,11 @@
 
 > **Anti-cheat note:** PulseEye does not inject into games. FPS/frame times come from Windows ETW via Intel PresentMon; hardware access uses LibreHardwareMonitor/PawnIO. This reduces incompatibility risks but does not guarantee anti-cheat approval — every vendor decides which drivers it allows.
 
+### PulseEye 4.0.1 highlights
+
+- **Update checks that survive GitHub rate limits.** "Check for updates" still asks the GitHub Releases API first; if GitHub reports too many requests or is temporarily unavailable, PulseEye automatically falls back to the repository's `releases.atom` feed — a regular web request that does not use the API quota — and shows the same new version with installer and `SHA256SUMS.txt`. No tokens or sign-in required.
+- **Verified with 776/776 feature tests**, offline UpdaterTests for 4.0.1 and new Atom-feed parsing checks (including guarding against foreign links), a Release build and the Inno Setup installer.
+
 ### PulseEye 4.0.0 highlights
 
 - **Visual refresh.** A vector mark (blue rounded square, white eye, amber ECG) in the header of every theme, the compact strip and the taskbar mini-strip, plus updated icons for the exe, installer, tray and shortcuts. The palette adapts to each theme (Obsidian, Ember, Paper and others).

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Xml.Linq;
 
 namespace PulseEye.Services;
 
@@ -35,6 +36,10 @@ public static class UpdateService
     public const string Repository = "Volmemarus362/PulseEye";
     public const string ReleasesPage = "https://github.com/" + Repository + "/releases";
     public const string LatestReleaseApi = "https://api.github.com/repos/" + Repository + "/releases/latest";
+    /// <summary>Лента релизов на github.com: обычный веб-запрос, который не расходует лимит REST API.</summary>
+    public const string ReleasesFeed = "https://github.com/" + Repository + "/releases.atom";
+    /// <summary>Адрес запроса к Releases API. Меняется только в тестах, чтобы проверить запасной путь через ленту.</summary>
+    internal static string ReleaseApiUrl = LatestReleaseApi;
     /// <summary>С этим ключом прежняя версия запускается снова, если установщик не справился.</summary>
     public const string UpdateFailedArgument = "--update-failed";
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
@@ -52,31 +57,112 @@ public static class UpdateService
 
     public static async Task<UpdateCheckResult> CheckAsync(CancellationToken ct = default)
     {
+        UpdateCheckResult api;
         try
         {
-            using var resp = await Http.GetAsync(LatestReleaseApi, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests &&
-                resp.Headers.TryGetValues("X-RateLimit-Remaining", out var remain) && string.Join("", remain).Trim() == "0")
+            using var resp = await Http.GetAsync(ReleaseApiUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode)
             {
-                return Fail(CurrentVersion, "GitHub временно ограничил число проверок. Попробуйте позже или откройте страницу релизов.");
+                string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                var parsed = ParseReleaseJson(json, CurrentVersion);
+                if (parsed.Ok) return parsed;
+                api = parsed;
             }
-            if (!resp.IsSuccessStatusCode)
-                return Fail(CurrentVersion, new LocText("GitHub вернул ошибку {0}. Проверьте подключение к интернету и повторите.", (int)resp.StatusCode));
-            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            return ParseReleaseJson(json, CurrentVersion);
+            else if (resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests &&
+                     resp.Headers.TryGetValues("X-RateLimit-Remaining", out var remain) && string.Join("", remain).Trim() == "0")
+            {
+                api = Fail(CurrentVersion, "GitHub временно ограничил число проверок. Попробуйте позже или откройте страницу релизов.");
+            }
+            else
+            {
+                api = Fail(CurrentVersion, new LocText("GitHub вернул ошибку {0}. Проверьте подключение к интернету и повторите.", (int)resp.StatusCode));
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (TaskCanceledException)
         {
-            return Fail(CurrentVersion, "GitHub не ответил вовремя. Проверьте интернет и повторите проверку.");
+            api = Fail(CurrentVersion, "GitHub не ответил вовремя. Проверьте интернет и повторите проверку.");
         }
         catch (HttpRequestException ex)
         {
-            return Fail(CurrentVersion, new LocText("Нет связи с GitHub: {0}", ex.Message));
+            api = Fail(CurrentVersion, new LocText("Нет связи с GitHub: {0}", ex.Message));
         }
         catch (Exception ex)
         {
-            return Fail(CurrentVersion, new LocText("Не удалось проверить обновления: {0}", ex.Message));
+            api = Fail(CurrentVersion, new LocText("Не удалось проверить обновления: {0}", ex.Message));
+        }
+
+        // Лимит REST API (60 запросов в час на IP) общий для всех программ за одним адресом: провайдер, VPN или
+        // офисная сеть могут выбрать его раньше, чем пользователь нажмёт «Проверить обновления». Лента релизов
+        // отдаётся обычным веб-запросом GitHub и этим лимитом не ограничена, поэтому она — запасной путь.
+        return await TryCheckViaFeedAsync(ct).ConfigureAwait(false) ?? api;
+    }
+
+    /// <summary>Проверка по ленте releases.atom. Возвращает null, если лента недоступна или не распознана.</summary>
+    private static async Task<UpdateCheckResult?> TryCheckViaFeedAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesFeed);
+            request.Headers.Accept.ParseAdd("application/atom+xml, application/xml;q=0.9, */*;q=0.5");
+            using var resp = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return null;
+            string xml = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var result = ParseReleasesFeed(xml, CurrentVersion);
+            return result.Ok ? result : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Разбор ленты релизов GitHub (releases.atom). Это не REST API, поэтому лимит запросов не расходуется.
+    /// В ленте у каждого релиза есть ссылка на страницу тега, а установщик и SHA256SUMS.txt лежат по
+    /// предсказуемым адресам .../releases/download/{тег}/... и дополнительный запрос к API не нужен.
+    /// </summary>
+    public static UpdateCheckResult ParseReleasesFeed(string xml, Version currentVersion)
+    {
+        try
+        {
+            var doc = XDocument.Parse(xml);
+            XNamespace atom = "http://www.w3.org/2005/Atom";
+            string? tag = null, title = null, page = null;
+            foreach (var entry in doc.Root?.Elements(atom + "entry") ?? Enumerable.Empty<XElement>())
+            {
+                foreach (var link in entry.Elements(atom + "link"))
+                {
+                    string href = ((string?)link.Attribute("href") ?? "").Trim();
+                    const string marker = "/releases/tag/";
+                    int at = href.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                    if (at < 0) continue;
+                    string candidate = href[(at + marker.Length)..];
+                    int end = candidate.IndexOfAny(new[] { '?', '#' });
+                    if (end >= 0) candidate = candidate[..end];
+                    candidate = Uri.UnescapeDataString(candidate);
+                    if (candidate.Length == 0 || candidate.Contains('/') || !TryParseTag(candidate, out _)) continue;
+                    tag = candidate;
+                    title = entry.Element(atom + "title")?.Value ?? candidate;
+                    page = IsTrustedDownloadUrl(href) || href.StartsWith(ReleasesPage + "/tag/", StringComparison.OrdinalIgnoreCase) ? href : ReleasesPage;
+                    break;
+                }
+                if (tag != null) break;
+            }
+            if (tag == null)
+                return Fail(currentVersion, new LocText("Не удалось распознать версию последнего релиза ({0}).", ReleasesFeed));
+
+            TryParseTag(tag, out var latest);
+            string version = UpdateCheckResult.Format(latest);
+            string download = $"https://github.com/{Repository}/releases/download/{Uri.EscapeDataString(tag)}/";
+            var installer = new UpdateAsset($"PulseEye-Setup-{version}.exe", download + $"PulseEye-Setup-{version}.exe", 0);
+            var checksums = new UpdateAsset("SHA256SUMS.txt", download + "SHA256SUMS.txt", 0);
+            return Success(currentVersion, latest, title ?? tag, "", page ?? ReleasesPage, installer, checksums);
+        }
+        catch (System.Xml.XmlException ex)
+        {
+            return Fail(currentVersion, new LocText("GitHub прислал неожиданный ответ: {0}", ex.Message));
         }
     }
 
@@ -109,16 +195,7 @@ public static class UpdateService
                         checksums = new UpdateAsset(name, dl, size);
                 }
             }
-            bool newer = latest > Normalize(currentVersion);
-            var msg = newer
-                ? new LocText("Доступна новая версия {0} (у вас {1}).", UpdateCheckResult.Format(latest), UpdateCheckResult.Format(currentVersion))
-                : new LocText("У вас установлена последняя версия {0}.", UpdateCheckResult.Format(currentVersion));
-            return new UpdateCheckResult
-            {
-                Ok = true, Message = msg, CurrentVersion = Normalize(currentVersion), LatestVersion = latest,
-                UpdateAvailable = newer, ReleaseTitle = title, ReleaseNotes = notes, ReleaseUrl = url,
-                Installer = installer, Checksums = checksums,
-            };
+            return Success(currentVersion, latest, title, notes, url, installer, checksums);
         }
         catch (JsonException ex)
         {
@@ -138,6 +215,21 @@ public static class UpdateService
 
     private static Version Normalize(Version v) => new(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build));
     private static UpdateCheckResult Fail(Version current, LocText message) => new() { Ok = false, Message = message, CurrentVersion = Normalize(current) };
+
+    private static UpdateCheckResult Success(Version current, Version latest, string title, string notes, string url,
+        UpdateAsset? installer, UpdateAsset? checksums)
+    {
+        bool newer = latest > Normalize(current);
+        var msg = newer
+            ? new LocText("Доступна новая версия {0} (у вас {1}).", UpdateCheckResult.Format(latest), UpdateCheckResult.Format(current))
+            : new LocText("У вас установлена последняя версия {0}.", UpdateCheckResult.Format(current));
+        return new UpdateCheckResult
+        {
+            Ok = true, Message = msg, CurrentVersion = Normalize(current), LatestVersion = latest,
+            UpdateAvailable = newer, ReleaseTitle = title, ReleaseNotes = notes, ReleaseUrl = url,
+            Installer = installer, Checksums = checksums,
+        };
+    }
 
     public static bool IsTrustedDownloadUrl(string? url)
     {
