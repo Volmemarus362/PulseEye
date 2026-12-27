@@ -12,6 +12,6 @@ AppsAndFeaturesEntries:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.2/PulseEye-Setup-4.0.2.exe
-    InstallerSha256: 433b5070dd8770a63cf6d846dd150751f67da5345b1c8222931f5f63bfa954e1
+    InstallerSha256: 4fe3d42ee14f139e66e31b5e9c806751a4af341bf00c091595159c317fa96d0c
 ManifestType: installer
 ManifestVersion: 1.6.0
