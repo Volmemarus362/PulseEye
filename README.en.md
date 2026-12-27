@@ -6,6 +6,11 @@
 
 > **Anti-cheat note:** PulseEye does not inject into games. FPS/frame times come from Windows ETW via Intel PresentMon; hardware access uses LibreHardwareMonitor/PawnIO. This reduces incompatibility risks but does not guarantee anti-cheat approval — every vendor decides which drivers it allows.
 
+### PulseEye 4.0.2 highlights
+
+- **Settings no longer reset after a Windows restart.** On sign-out or shutdown, the session-ending event reached every process — including the background sensor helper (`PulseEye.exe --helper`), which does not load the user profile. The helper then saved its factory defaults (Graphite theme, mini-strip and ping off) over the user's settings, sometimes after the main instance had already saved the correct profile. Service processes now save nothing on exit; only the main instance writes settings. If 4.0.0/4.0.1 already reset your settings, updating will not restore them — but they will stop being reset.
+- **Verified with 776/776 feature tests**, offline UpdaterTests for 4.0.2, a Release build and the Inno Setup installer; the sign-out scenario was checked across a real Windows restart.
+
 ### PulseEye 4.0.1 highlights
 
 - **Update checks that survive GitHub rate limits.** "Check for updates" still asks the GitHub Releases API first; if GitHub reports too many requests or is temporarily unavailable, PulseEye automatically falls back to the repository's `releases.atom` feed — a regular web request that does not use the API quota — and shows the same new version with installer and `SHA256SUMS.txt`. No tokens or sign-in required.

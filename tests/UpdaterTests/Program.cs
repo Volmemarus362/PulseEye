@@ -9,7 +9,7 @@ static void Check(bool condition, string name)
 }
 
 Version current = UpdateService.CurrentVersion;
-    Check(UpdateCheckResult.Format(current) == "4.0.1", "assembly version is 4.0.1: " + current);
+    Check(UpdateCheckResult.Format(current) == "4.0.2", "assembly version is 4.0.2: " + current);
 Version next = new(current.Major, current.Minor + 1, 0);
 string nextTag = "v" + UpdateCheckResult.Format(next);
 Check(UpdateService.TryParseTag("v2.5.1-beta", out var parsed) && parsed == new Version(2, 5, 1), "prerelease tag strips suffix");

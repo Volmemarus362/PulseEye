@@ -32,6 +32,8 @@ public partial class App : Application
     private TaskbarStripWindow? _taskbarStrip;
     private SnapshotRecorder? _recorder;
     private AppSettings _settings = new();
+    // Помощник (--helper) и служебные запуски не читают настройки: их заводской объект нельзя сохранять поверх профиля пользователя.
+    private bool _settingsLoaded;
     private volatile bool _exiting;
     private int _uiUpdatePending;
     private DispatcherTimer? _saveTimer;
@@ -100,6 +102,7 @@ public partial class App : Application
         // снимаем её со своей папки, иначе Windows спрашивает снова при каждом запуске.
         ZoneUnblocker.TryClearOwnDirectory();
         _settings = _store.Load();
+        _settingsLoaded = true;
         // Если профиль пришёл из запасного каталога (например, после сбоя записи в Roaming),
         // закрепляем его в основном: иначе сохранения уйдут в запасной файл, а после
         // перезагрузки старый файл в основном каталоге мог бы снова «перебить» свежий.
@@ -721,6 +724,26 @@ public partial class App : Application
     {
         if (_exiting) return;
         _exiting = true;
+        if (!_settingsLoaded)
+        {
+            // 28.12.2026: помощник (--helper) при завершении сеанса Windows попадал сюда со своим заводским
+            // AppSettings и перезаписывал им профиль пользователя. Служебный процесс не читает настроек —
+            // он не должен их и сохранять.
+            try
+            {
+                SettingsService.Note($"ВЫХОД: служебный процесс pid={Environment.ProcessId}; args=[{string.Join(" ", Environment.GetCommandLineArgs().Skip(1))}] — настройки не сохраняются");
+            }
+            catch { }
+            Shutdown();
+            return;
+        }
+        try
+        {
+            SettingsService.Note($"ВЫХОД: ExitApplication pid={Environment.ProcessId}; args=[{string.Join(" ", Environment.GetCommandLineArgs().Skip(1))}]; "
+                + $"профиль: {_settings.Theme}/{_settings.Format}/{_settings.VerticalTheme}/{_settings.HorizontalTheme} compact={_settings.Compact}({_settings.CompactWidth}x{_settings.CompactHeight}) "
+                + $"окно@{_settings.WindowLeft},{_settings.WindowTop} авто={_settings.AutoStart} токен={_settings.WebPanelToken}; стек: {SettingsService.StackSummary()}");
+        }
+        catch { }
         // Сначала останавливаем замеры: иначе запоздалый снимок снова включил бы профиль игры после отката.
         try { _monitor?.StopPolling(); } catch { }
         try { _sessions?.EndSession(); } catch { }

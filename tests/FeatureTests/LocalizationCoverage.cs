@@ -17,7 +17,7 @@ internal static class LocalizationCoverage
     private sealed record Found(string Where, string Text, bool Interpolated, string Call);
 
     // Технический журнал читает разработчик; он намеренно не переводится.
-    private static readonly HashSet<string> LogCalls = new(StringComparer.Ordinal) { "_log", "_log.Invoke", "_log?.Invoke", "Log", "SensorsHost.Log", "TryLog", "LogAppError", "WriteLog", "Diag" };
+    private static readonly HashSet<string> LogCalls = new(StringComparer.Ordinal) { "_log", "_log.Invoke", "_log?.Invoke", "Log", "SensorsHost.Log", "TryLog", "LogAppError", "WriteLog", "Diag", "Note", "SettingsService.Note" };
 
     // Русские слова, которые код ищет в чужих названиях устройств, а не показывает.
     private static readonly HashSet<string> MatchCalls = new(StringComparer.Ordinal) { "Contains", "StartsWith", "EndsWith", "IndexOf" };
