@@ -119,7 +119,13 @@ public sealed class SettingsService
         // Сначала ищем профиль текущего имени, и только если его нет вовсе — профиль SysPulse,
         // оставшийся от прежней версии. Старый каталог никогда не перекрывает новый профиль:
         // даже если файл PulseEye старше, он принадлежит действующей версии и важнее.
-        return LoadFrom(_directories) ?? LoadFrom(_legacyDirectories) ?? Defaults();
+        var loaded = LoadFrom(_directories) ?? LoadFrom(_legacyDirectories);
+        if (loaded != null) return loaded;
+        if (IsRealProfile())
+            Diag($"ПРОФИЛЬ НЕ НАЙДЕН ни в одном каталоге — загружены заводские значения; pid={Environment.ProcessId}; args=[{Args()}]; "
+                + $"суффикс={Environment.GetEnvironmentVariable("PULSEEYE_INSTANCE_SUFFIX") ?? "-"}; каталоги: {string.Join(" | ", _directories)}; "
+                + $"legacy: {string.Join(" | ", _legacyDirectories)}");
+        return Defaults();
     }
 
     private static AppSettings Defaults()
@@ -196,7 +202,8 @@ public sealed class SettingsService
         _loadedDirectory = Path.GetDirectoryName(best.Path);
         Diag($"загружен профиль {best.Path} (штамп {best.Stamp:O}, файл изменён {best.Modified:O}); файлов {candidates.Count}, прочитано {readable.Count}"
             + (_legacyDirectories.Contains(_loadedDirectory ?? "", StringComparer.OrdinalIgnoreCase) ? "; профиль прежнего имени приложения" : "")
-            + (failed is { } fail ? $"; не прочитан {fail.Path}: {fail.Error.Message}" : ""));
+            + (failed is { } fail ? $"; не прочитан {fail.Path}: {fail.Error.Message}" : "")
+            + $"; настройки: {Fingerprint(best.Settings)}");
 
         // Если не прочитался файл, который по времени файла свежее выбранного, сообщаем об этом:
         // возможно, в нём были более новые настройки. Более старые сбои только пишем в журнал.
@@ -344,10 +351,14 @@ public sealed class SettingsService
             return false;
         }
 
+        if (IsRealProfile())
+            Diag($"СОХРАНЕНИЕ pid={Environment.ProcessId}; {Fingerprint(settings)}; стек: {StackSummary()}");
+
         foreach (var dir in SaveOrder())
         {
             if (TrySaveTo(dir, json)) return true;
         }
+        if (IsRealProfile()) Diag($"СОХРАНЕНИЕ НЕ УДАЛОСЬ: {LastError}; {Fingerprint(settings)}");
         return false;
     }
 
@@ -365,8 +376,15 @@ public sealed class SettingsService
                 if (string.Equals(_unreadPath, Path.Combine(dir, FileName), StringComparison.OrdinalIgnoreCase)) BackUp(_unreadPath);
                 _unreadPath = null;
             }
-            File.Move(tmp, Path.Combine(dir, FileName), overwrite: true);
-            LastSavePath = Path.Combine(dir, FileName);
+            string dest = Path.Combine(dir, FileName);
+            // Диагностика: перед перезаписью сохраняем предыдущий профиль, чтобы при следующем
+            // сбросе было видно, что именно было в файле до него.
+            if (IsRealProfile())
+            {
+                try { if (File.Exists(dest)) File.Copy(dest, Path.Combine(dir, "settings.prev.json"), overwrite: true); } catch { }
+            }
+            File.Move(tmp, dest, overwrite: true);
+            LastSavePath = dest;
             return true;
         }
         catch (Exception ex)
@@ -387,6 +405,47 @@ public sealed class SettingsService
         return new[] { _loadedDirectory }
             .Concat(_directories.Where(d => !string.Equals(d, _loadedDirectory, StringComparison.OrdinalIgnoreCase)));
     }
+
+    // Журнал только для настоящего пользовательского профиля: тесты и изолированные
+    // экземпляры (PULSEEYE_DATA_DIR) не должны засорять журнал и создавать резервные копии.
+    private bool IsRealProfile()
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PULSEEYE_DATA_DIR"))) return false;
+            string primary = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulseEye"));
+            return _directories.Count > 0 && string.Equals(_directories[0], primary, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private static string Args() => string.Join(" ", Environment.GetCommandLineArgs().Skip(1));
+
+    internal static string StackSummary()
+    {
+        var kept = new List<string>();
+        foreach (string raw in Environment.StackTrace.Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith("at System.", StringComparison.Ordinal) || line.StartsWith("at System ", StringComparison.Ordinal)) continue;
+            kept.Add(line);
+            if (kept.Count >= 8) break;
+        }
+        return string.Join(" <- ", kept);
+    }
+
+    // Технический отпечаток профиля для журнала — имена полей намеренно латиницей,
+    // чтобы его не путать с пользовательскими строками локализации.
+    private static string Fingerprint(AppSettings s) =>
+        $"theme={s.Theme}/{s.Format}/{s.VerticalTheme}/{s.HorizontalTheme} ui={s.UiStyle} scale={s.Scale} opacity={s.BackgroundOpacity} "
+        + $"compact={s.Compact}({s.CompactWidth}x{s.CompactHeight}) window={s.WindowWidth}x{s.WindowHeight}@{s.WindowLeft},{s.WindowTop} "
+        + $"autoStart={s.AutoStart} clock={s.ShowClock} hid={s.ShowHidBattery} ping={s.PingEnabled}/{s.PingTargetHost} "
+        + $"strip={s.TaskbarStripEnabled}/{s.TaskbarStripStyle}/{s.TaskbarStripCompact}/[{string.Join(",", s.TaskbarStripMetrics)}] "
+        + $"disabled=[{string.Join(",", s.DisabledMetrics)}] order={s.MetricOrder.Count} top={s.TopProcessCount} lang={s.Language} "
+        + $"potato={s.PotatoMode} web={s.WebPanelEnabled}:{s.WebPanelPort}/{s.WebPanelToken} games={s.GameProfiles.Count}";
+
+    /// <summary>Диагностическая запись из приложения (например, о причине выхода).</summary>
+    public static void Note(string message) => Diag(message);
 
     private static void TryLog(string message)
     {

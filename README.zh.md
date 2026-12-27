@@ -6,6 +6,11 @@
 
 > **反作弊提示：** PulseEye 不注入游戏进程。FPS/帧时间来自 Windows ETW 和 Intel PresentMon，硬件访问通过 LibreHardwareMonitor/PawnIO。这样可降低冲突风险，但不能保证所有反作弊系统都兼容；是否允许相关驱动由各游戏厂商决定。
 
+### PulseEye 4.0.2 新功能
+
+- **Windows 重启后设置不再被重置。** 注销或关机时，会话结束事件会发送到所有进程，包括后台传感器助手（`PulseEye.exe --helper`），而助手不加载用户配置，退出时会把出厂默认设置（Graphite 主题、关闭迷你条和 ping）写回用户的设置文件，有时还会覆盖主程序刚保存好的配置。现在服务进程退出时不再保存设置，只有主实例写入配置。如果 4.0.0/4.0.1 已经重置过你的设置，更新不会自动恢复，但之后不会再被重置。
+- **验证：** 776/776 项功能测试通过、4.0.2 离线 UpdaterTests、Release 构建和 Inno Setup 安装包；会话结束场景已在真实 Windows 重启中验证。
+
 ### PulseEye 4.0.1 新功能
 
 - **更新检查不再受 GitHub 请求限制影响。** “检查更新”仍会先请求 GitHub Releases API；如果 GitHub 返回请求过多或暂时不可用，程序会自动读取仓库的 `releases.atom` 发布订阅源（普通网页请求，不消耗 API 配额），并显示同一新版本、安装包和 `SHA256SUMS.txt`。无需令牌或登录。
