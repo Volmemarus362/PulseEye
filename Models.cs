@@ -188,6 +188,26 @@ public sealed class AppSettings
 
     public string LastCsvDirectory { get; set; } = "";
 
+    /// <summary>
+    /// Независимая копия настроек для записи на диск. Поток таймера параллельно читает
+    /// <see cref="AppSettings"/> в модулях профилей, поэтому подмена «доигровых» полей
+    /// должна происходить у копии, а не у общего объекта.
+    /// </summary>
+    public AppSettings Clone()
+    {
+        var copy = (AppSettings)MemberwiseClone();
+        copy.HiddenDisks = new List<int>(HiddenDisks);
+        copy.IgnoredSessionApps = new List<string>(IgnoredSessionApps);
+        copy.MetricOrder = new List<string>(MetricOrder);
+        copy.DisabledMetrics = new List<string>(DisabledMetrics);
+        copy.PotatoSavedDisabledMetrics = PotatoSavedDisabledMetrics == null ? null : new List<string>(PotatoSavedDisabledMetrics);
+        copy.PotatoSavedMetricOrder = PotatoSavedMetricOrder == null ? null : new List<string>(PotatoSavedMetricOrder);
+        copy.CustomFanCurve = CustomFanCurve.Select(p => new FanCurvePointDto { TempC = p.TempC, Percent = p.Percent }).ToList();
+        copy.TaskbarStripMetrics = new List<string>(TaskbarStripMetrics);
+        copy.GameProfiles = GameProfiles.Select(p => p.Clone()).ToList();
+        return copy;
+    }
+
     public static List<FanCurvePointDto> DefaultCustomFanCurve() => new()
     {
         new() { TempC = 35, Percent = 25 },
@@ -514,6 +534,8 @@ public sealed class GameProfileConfig
         string clean = (value ?? "").Trim();
         return clean.Length > max ? clean[..max] : clean;
     }
+
+    public GameProfileConfig Clone() => (GameProfileConfig)MemberwiseClone();
 }
 
 public static class Fmt

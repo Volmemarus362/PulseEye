@@ -175,6 +175,21 @@ public static class GameWindowProbe
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetMonitorInfoW")]
     [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
 
+    // Имя процесса переднего плана нужно раз в несколько секунд, а не каждый тик: кэшируем по PID.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (string? Name, long Until)> _names = new();
+
+    private static string? NameOf(int pid)
+    {
+        long now = Environment.TickCount64;
+        if (_names.TryGetValue(pid, out var cached) && now < cached.Until) return cached.Name;
+        string? name;
+        try { using var process = System.Diagnostics.Process.GetProcessById(pid); name = process.ProcessName; }
+        catch { name = null; }
+        if (_names.Count > 64) _names.Clear();
+        _names[pid] = (name, now + (name == null ? 1000 : 5000));
+        return name;
+    }
+
     /// <summary>true — программа с таким именем сейчас на переднем плане и закрывает монитор целиком (в том числе «окно без рамки»).</summary>
     public static bool IsFullscreenForeground(string processName)
     {
@@ -186,8 +201,8 @@ public static class GameWindowProbe
             if (!GetMonitorInfo(MonitorFromWindow(window, 2), ref info)) return false;
             if (r.Left > info.Monitor.Left || r.Top > info.Monitor.Top || r.Right < info.Monitor.Right || r.Bottom < info.Monitor.Bottom) return false;
             GetWindowThreadProcessId(window, out uint pid);
-            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
-            return string.Equals(process.ProcessName, GameProfileService.CleanName(processName), StringComparison.OrdinalIgnoreCase);
+            string? name = NameOf((int)pid);
+            return name != null && string.Equals(name, GameProfileService.CleanName(processName), StringComparison.OrdinalIgnoreCase);
         }
         catch { return false; }
     }

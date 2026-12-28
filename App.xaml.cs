@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Threading;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using PulseEye.Controls;
 using PulseEye.Services;
 
@@ -47,6 +49,20 @@ public partial class App : Application
     private DispatcherTimer? _hidTimer;
     private IReadOnlyList<WirelessBatteryInfo> _hidSnapshot = Array.Empty<WirelessBatteryInfo>();
     private bool _hidPaused;
+
+    /// <summary>События управления копией: только текущий пользователь, SYSTEM и администраторы.</summary>
+    private static EventWaitHandle CreateLocalEvent(string name)
+    {
+        var security = new EventWaitHandleSecurity();
+        SecurityIdentifier? user = WindowsIdentity.GetCurrent().User;
+        if (user != null)
+            security.AddAccessRule(new EventWaitHandleAccessRule(user, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new EventWaitHandleAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), EventWaitHandleRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new EventWaitHandleAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), EventWaitHandleRights.FullControl, AccessControlType.Allow));
+        return EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, name, out _, security);
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -144,8 +160,8 @@ public partial class App : Application
         _knownCompact = _settings.Compact;
         _knownClickThrough = _settings.ClickThrough;
 
-        _openEvent = new EventWaitHandle(false, EventResetMode.AutoReset, OpenEventName);
-        _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
+        _openEvent = CreateLocalEvent(OpenEventName);
+        _exitEvent = CreateLocalEvent(ExitEventName);
         StartInstanceListener(_openEvent, _exitEvent);
 
         if (!StartMonitor())
@@ -759,7 +775,11 @@ public partial class App : Application
                 {
                     var profiles = _profiles;
                     _ = _monitor?.SetGpuPowerLimitPercentAsync(restore.SetGpuPowerLimitPercent)
-                        .ContinueWith(t => { if (t.Result.Ok) profiles.ConfirmPowerLimitReturned(); }, TaskContinuationOptions.ExecuteSynchronously);
+                        .ContinueWith(t =>
+                        {
+                            // Сбой задачи не должен превращаться в AggregateException из ContinueWith.
+                            if (t.IsCompletedSuccessfully && t.Result.Ok) profiles.ConfirmPowerLimitReturned();
+                        }, TaskContinuationOptions.ExecuteSynchronously);
                 }
             }
         }
@@ -801,21 +821,17 @@ public partial class App : Application
     {
         bool? prevCompact = null, prevClick = null;
         _profiles?.TryGetPreGameUiState(out prevCompact, out prevClick);
-        var (compact, click, left, top) = (_settings.Compact, _settings.ClickThrough, _settings.WindowLeft, _settings.WindowTop);
-        try
+        // Поток таймера одновременно читает _settings в _profiles.Evaluate: сохраняем копию,
+        // чтобы временные «доигровые» значения не попадали в общий объект и чужую логику.
+        var snapshot = _settings.Clone();
+        if (prevClick is bool click0) snapshot.ClickThrough = click0;
+        if (prevCompact is bool compact0)
         {
-            if (prevClick is bool click0) _settings.ClickThrough = click0;
-            if (prevCompact is bool compact0)
-            {
-                _settings.Compact = compact0;
-                if (_preGamePosition is { } before) (_settings.WindowLeft, _settings.WindowTop) = before;
-            }
-            _store.Save(_settings);
+            snapshot.Compact = compact0;
+            if (_preGamePosition is { } before) (snapshot.WindowLeft, snapshot.WindowTop) = before;
         }
-        finally
-        {
-            (_settings.Compact, _settings.ClickThrough, _settings.WindowLeft, _settings.WindowTop) = (compact, click, left, top);
-        }
+        _store.Save(snapshot);
+        if (snapshot.SavedAtUtc is { } stamp) _settings.SavedAtUtc = stamp;
     }
 
     /// <summary>true — установщик запущен и программа закрывается; false — показано сообщение об ошибке, можно попробовать снова.</summary>
