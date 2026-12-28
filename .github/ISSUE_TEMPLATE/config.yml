@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas — Discussions
+    url: https://github.com/Volmemarus362/PulseEye/discussions
+    about: Ask questions, share your setup or discuss ideas that are not ready to be an issue.
+  - name: Report a security vulnerability privately
+    url: https://github.com/Volmemarus362/PulseEye/security/advisories/new
+    about: Please do not open public issues for vulnerabilities — see SECURITY.md for the scope and contact options.
+  - name: Risks, limitations and code signing
+    url: https://github.com/Volmemarus362/PulseEye/blob/main/RISKS.md
+    about: Read this before installing or enabling fan control and power limits.

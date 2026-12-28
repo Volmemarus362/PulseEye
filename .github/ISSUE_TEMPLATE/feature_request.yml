@@ -1,0 +1,60 @@
+name: Feature request
+description: Suggest an improvement or a new capability for PulseEye
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what is missing or inconvenient today?
+      placeholder: "I want to see ... while ..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should PulseEye do? Describe the expected behavior or UI; mockups and examples are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing workarounds, other tools, or a different design you thought about.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Widget / overlay / compact strip
+        - Taskbar mini-strip
+        - Control Center (overview, charts, processes)
+        - Sensors / helper / hardware support
+        - GPU fans / power limit / profiles
+        - HID batteries
+        - Game sessions / Autopsy
+        - Web panel / OBS
+        - Settings / localization / accessibility
+        - Build / CI / documentation
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Hardware, Windows version, links to similar features, screenshots.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and [Discussions](https://github.com/Volmemarus362/PulseEye/discussions) for a similar request.
+          required: true
+        - label: This request is about PulseEye itself (not a driver, game or third-party tool issue).
+          required: true

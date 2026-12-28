@@ -1,103 +1,214 @@
 # PulseEye
 
+> ⚠️ **[Important: risks, limitations and code signing](RISKS.md)** — read it before installing. This is an enthusiast project: sensor and driver readings may be wrong, and fan control changes real cooling.
+
 [Русский](README.md) · [English](README.en.md) · [简体中文](README.zh.md)
 
-**A local Windows monitoring widget and unified control center.** PulseEye stays visible over games without injecting DLLs, supports multiple monitors, NVIDIA/AMD/Intel telemetry, CPU/RAM/disk metrics, FPS and frame times through PresentMon, wireless HID battery levels, graphics fan control, screenshots-friendly themes, game profiles and optional history/reports.
+**A system monitor, a game overlay without DLL injection, a Web SensorPanel and a control center for Windows.** A beautiful desktop widget, a taskbar mini-strip or a phone screen via QR code: NVIDIA + AMD + Intel GPUs, CPU, RAM, drives, network/ping, PresentMon 2.x (FPS, 1%/0.1% lows, frame time, GPU/CPU bottleneck), automatic stutter analysis, A/B session comparison, wireless HID battery levels (Attack Shark X11/X6 via 2.4 GHz dongle HID reports, Logitech, Razer, SteelSeries, Corsair, DualSense, Xbox, Bluetooth), visual fan curves, GPU Power Limit and automatic per-game profiles. Runs locally; no ads, no telemetry.
 
-> **Anti-cheat note:** PulseEye does not inject into games. FPS/frame times come from Windows ETW via Intel PresentMon; hardware access uses LibreHardwareMonitor/PawnIO. This reduces incompatibility risks but does not guarantee anti-cheat approval — every vendor decides which drivers it allows.
+> **Anti-cheat note:** PulseEye does not inject DLLs into games. FPS and frame time come from Windows ETW events through Intel PresentMon 2.x, and sensors are read through the signed PawnIO driver instead of WinRing0. This reduces conflict risks but does not guarantee compatibility: every anti-cheat decides for itself which drivers it blocks. PawnIO 2.2.0 is bundled; if your system already has an older version, PulseEye does not update it — update it manually.
 
-### PulseEye 4.0.3 highlights
+![PulseEye — horizontal Horizon view with HID mouse battery](docs/screenshots/v315-widget-horizon.png)
 
-- **Settings stay safe when the profile cannot be read.** If `settings.json` fails to load at startup, autosaving is blocked until restart, the control center shows a warning with the path to a `settings.json.bad-<timestamp>` backup, and overwriting is only possible with an explicit "Save over (with backup)" button; the old file is backed up before any overwrite.
-- **Reliable power-plan rollback.** The saved previous plan is removed only after a confirmed restore. A failed restore is retried on the next start, and a manual plan change cancels the pending restore.
-- **Elevated helper only from a protected installation.** UAC and Task Scheduler helper launches, `PresentMon.exe` and `PawnIO_setup.exe` are allowed only from admin-owned `Program Files` / `ProgramData` (path, folder and nested `.exe/.dll/.json/.config` are checked). Per-user and portable copies run without elevation; CPU/board sensors, FPS, fan and power-limit controls stay unavailable with a prompt to install for all users. NVML is loaded only from `System32`/`DriverStore`.
-- **Hardened helper channels.** Network access is disabled, client and server verify each other, and fan/power-limit commands require the current session's secret.
-- **Verified with 823/823 feature tests**, offline UpdaterTests for 4.0.3, a Release build and the Inno Setup installer; a live check of the elevated helper from `Program Files` and the refusal for a per-user copy.
+For the history of changes and details of each version see [CHANGELOG.md](CHANGELOG.md); release notes for the current release are in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-### PulseEye 4.0.2 highlights
+## Features
 
-- **Settings no longer reset after a Windows restart.** On sign-out or shutdown, the session-ending event reached every process — including the background sensor helper (`PulseEye.exe --helper`), which does not load the user profile. The helper then saved its factory defaults (Graphite theme, mini-strip and ping off) over the user's settings, sometimes after the main instance had already saved the correct profile. Service processes now save nothing on exit; only the main instance writes settings. If 4.0.0/4.0.1 already reset your settings, updating will not restore them — but they will stop being reset.
-- **Verified with 776/776 feature tests**, offline UpdaterTests for 4.0.2, a Release build and the Inno Setup installer; the sign-out scenario was checked across a real Windows restart.
+- **16 metrics:** GPU load and temperature, GPU Hot Spot, video memory, GPU power, CPU load, CPU temperature, per-core load, RAM, memory speed, active-game FPS, SSD temperature and activity, motherboard temperature, network throughput, ping and packet loss. Enable what you need and hide the rest; order is grouped by hardware automatically, and the arrows sort metrics inside a group.
+- **Vertical cards and a horizontal analog panel.** Each format has its own designs: Graphite, Obsidian, Neon, Paper, Midnight and Ember for the vertical view; Horizon, Obsidian, Ember, Graphite, Neon and Midnight for the horizontal one.
+- **True responsive layout.** The widget reflows to the actual window size: columns, gauges and the core grid fill the available space instead of leaving a shrunken snapshot in the middle of emptiness. Drag any side, corner or the gripper in the bottom-right corner.
+- **Compact strip.** FPS, CPU and GPU load and temperature, HID battery and the clock stay visible as the window narrows; when space runs out, extra HID devices, icons and labels are collapsed first, never the core metrics. Width is 400–660 DIP with the battery indicator (down to 320 without HID), height is 40–60 DIP. The battery button toggles the HID battery indicator. A missing temperature sensor shows a dash instead of "0°".
+- **Windows taskbar mini-strip.** Four styles: Aurora (gradient), Classic (icons and numbers), Mono (monochrome) and Curves (CPU and GPU mini-charts). CPU, GPU, Memory, Network, Ping and FPS indicators are toggled individually. The strip respects the centred Windows 11 button group and reduces its height when space is tight instead of covering app buttons. Settings: "Control Center → Web / Profiles → Taskbar, network and launch without UAC".
+- **Hide-tab** 40×26 DIP collapses the widget completely. It can be dragged along the top edge of any connected monitor.
+- **Always on top and click-through.** Play with the widget visible and not stealing the mouse. Press `Ctrl+Alt+L` to leave click-through.
+- **Background opacity, refresh rate 250 ms / 500 ms / 1 s / 2 s, scale 60–200%**, drive selection and one of 10 interface languages.
+- **Settings apply immediately and are saved.** Reliable autostart at Windows sign-in and desktop-shortcut creation from settings or the tray menu.
+- **"Potato mode":** a widget-header button and a Quick Settings toggle. Keeps only FPS and CPU/GPU load and temperature and stops heavy polling of RAM, drives, network and processes. Turning it off restores the previous set of metrics.
+- **Game sessions, FPS and Stutter Autopsy.** PresentMon 2.x via ETW provides FPS, 1% / 0.1% lows, frame time and GPU Busy with a live "CPU-bound or GPU-bound" verdict. Only games are recorded in Sessions: utilities, browsers and launchers create no entries. After each game PulseEye breaks down stutter causes (VRAM shortage, throttling, background processes such as Chrome/Defender), compares two sessions "before" and "after" and exports reports to Markdown or JSON. The last 20 reports are stored locally. Any unwanted game or program can be excluded from tracking on the Sessions tab.
+- **Wireless peripheral batteries without G HUB / Synapse / iCUE:** **Logitech HID++ 2.0** (Unifying, Logi Bolt, Lightspeed), **Razer** (30+ models), **SteelSeries**, **Corsair**, **Sony DualSense / DualShock 4**, **Xbox (XInput)**, Bluetooth and **Attack Shark X11/X6** (2.4 GHz dongle `1D57:FA60` and wired mode `1D57:FA55`). PulseEye does not change device settings.
+- **Fans, Power Limit and per-game profiles.** The NVIDIA fan curve is edited with the mouse, the temperature source is selectable (`GPU`, `Hotspot`, `CPU`, `Max(CPU, GPU)`), modes are Auto, Quiet, Game, Max and Manual %; on overheating, an NVML error or program exit, control returns to the firmware. GPU power limit switches in one click (65% / 80% / 100% / 110%). Changing them requires administrator rights, so the helper executes the commands. USB controllers supported by LibreHardwareMonitor (for example NZXT Grid and Kraken) are shown through the helper; Corsair controllers are not supported. Per-game profiles can collapse the widget, enable click-through, change the fan mode and NVIDIA power limit, pick a Windows power plan and restore the previous values after exit.
+- **Web SensorPanel via QR code and transparent OBS Browser Source (off by default):** a local HTTP + WebSocket server for an old phone, tablet, an in-case mini display, OBS (`/obs`), scripts (`/api/snapshot`) and live data (`/ws`). Initially reachable only on this computer: `127.0.0.1:9845`. Wi-Fi/LAN access is enabled separately and requires a PIN: it is already in the QR code, can be entered on the page, passed in the URL as `?token=PIN` or in the `X-PulseEye-Token` header. The connection is not encrypted — enable LAN access only on trusted networks.
+- **Notifications** warn about low device battery, GPU/CPU/SSD overheating and a GPU fan stopping under load; optionally with sound. Everything is configured in "Control Center → Web / Profiles".
+- **10 interface languages:** Русский, English, 简体中文, Español, Português, Deutsch, Français, 日本語, 한국어, Türkçe — switched instantly in Settings and in the Control Center header.
+- **Helper launch without UAC (optional):** a Windows Task Scheduler task enabled in "Control Center → Web / Profiles". It is available only when PulseEye is installed for all users, i.e. in `Program Files` — the installer offers that option. It is deliberately unavailable for per-user installs and portable copies: a file in a user-writable folder could be replaced and then launched with elevated rights.
 
-### PulseEye 4.0.1 highlights
+> Fan control changes real RPM. Do not disable the automatic fail-safe, and do not run MSI Afterburner/FanControl with manual control over the same fan at the same time.
 
-- **Update checks that survive GitHub rate limits.** "Check for updates" still asks the GitHub Releases API first; if GitHub reports too many requests or is temporarily unavailable, PulseEye automatically falls back to the repository's `releases.atom` feed — a regular web request that does not use the API quota — and shows the same new version with installer and `SHA256SUMS.txt`. No tokens or sign-in required.
-- **Verified with 776/776 feature tests**, offline UpdaterTests for 4.0.1 and new Atom-feed parsing checks (including guarding against foreign links), a Release build and the Inno Setup installer.
+## PulseEye Control Center
 
-### PulseEye 4.0.0 highlights
+Open the Control Center from Settings, the tray menu, or by launching `PulseEye.exe` again. The top navigation uses one dark style; every page works locally.
 
-- **Visual refresh.** A vector mark (blue rounded square, white eye, amber ECG) in the header of every theme, the compact strip and the taskbar mini-strip, plus updated icons for the exe, installer, tray and shortcuts. The palette adapts to each theme (Obsidian, Ember, Paper and others).
-- **Header and compact strip.** The subtitle under the title no longer collides with the clock and HID battery row and gracefully shortens to the design name with the hotkey hint on narrow windows. The compact strip gains a battery button: without the HID battery it can shrink to 320 DIP, with it the minimum stays 400 DIP.
-- **Taskbar mini-strip** now accounts for the centred Windows 11 app group and reduces its height when space is tight instead of covering app buttons.
-- **Bug fixes.** The settings profile is chosen by its last-save stamp (`SavedAtUtc`) and pinned to `%APPDATA%\PulseEye` after a Windows restart; autostart survives reboots (see 3.1.7). Data from previous versions is picked up automatically on first launch.
-- **Verified with 642/642 feature tests** (the Run-key removal check is skipped only in a sandbox without HKCU\Run access), offline UpdaterTests for 4.0.0, a Release build and the Inno Setup installer.
-### PulseEye 3.1.7 highlights
+- **System overview.** GPU load and temperature, VRAM, power, core clock, fan RPM and PWM, driver, throttling signs and slowdown/shutdown thresholds. **NVML reconnects automatically:** after a driver reinstall without a reboot, PulseEye notices the missing device, releases the old NVML session and retries initialisation with pauses of 1→2→4→8→16→30 seconds. On success the metrics and GPU name come back on their own; no manual restart needed.
+- **Charts and history.** Up to 720 minutes of history in RAM (30 by default; changeable in Quick Settings), a window from 1 minute to 2 hours, series selection (CPU, GPU, RAM, FPS and more) and raw CSV export. History is not written to disk and is cleared on exit.
+- **Top processes.** Up to 20 processes (configurable), sorted by CPU, memory or GPU load; the list updates in real time. PulseEye only reads process metrics and never terminates them.
+- **Game sessions.** Automatic game detection by the active FPS application: duration, average and minimum FPS, 1% low, worst frame, peak GPU temperature, throttling events and stutter analysis. Reports can be exported to Markdown or JSON; the last 20 reports are stored locally in `session-reports.json`.
+- **Fans.** The page shows available coolers, PWM range, current RPM and driver policy, the curve and modes. **Modes and the curve apply to NVIDIA card fans via NVML. Board, CPU and controller fans can only be changed if LibreHardwareMonitor found controls for them; PulseEye does not touch them until you press "Apply".** Fan control changes real RPM — do not disable the automatic fail-safe.
+- **HID batteries.** Charge level, device type and state (on battery, charging, full) for supported mice, keyboards, headsets and gamepads; the background HID page does not block the device.
+- **Web / Profiles.** Web panel, PIN, port, LAN access, QR code, game profiles, notifications, taskbar mini-strip and launching the helper without UAC.
+- **Quick and full settings.** Metric order and visibility, language, format and design, themes, scale, opacity, hotkeys, tray, refresh rate and notification thresholds.
 
-- **Autostart survives a Windows restart again.** When the app is started by Windows with `--autostart`, or when no settings file exists yet, the autostart state is read from the system and saved instead of being treated as "disabled". The Run entry is removed only on an explicit opt-out (an existing settings file with `AutoStart=false` and a manual launch). A corrupt or unreadable `settings.json` leaves the autostart entry untouched. If 3.1.6 already removed your autostart entry, tick the "Autostart at Windows sign-in" checkbox once after installing 3.1.7.
-- **Settings save back to the profile they were loaded from.** `SettingsService.Save` writes to the directory of the loaded profile first (`%APPDATA%\PulseEye`, `%LOCALAPPDATA%\PulseEye`, a portable `data` folder or `PULSEEYE_DATA_DIR`), then falls back to other candidates, so installed and portable copies no longer drift apart.
-- **Verified with 632/632 feature tests**, including the autostart decision logic and loading/saving across two profile directories; autostart scenarios reproduced in an isolated profile; Release build, UpdaterTests (version 3.1.7) and the Inno Setup installer.
+> CPU, motherboard and SSD temperatures, GPU Hot Spot and FPS require the running sensor helper (UAC). Without it the overview shows "n/a" or "helper needed", while everything else keeps working.
 
-### PulseEye 3.1.6 highlights
+## Screenshots
 
-- **Game sessions record only games.** The session filter checks the executable name and path: AmneziaVPN, Argus, HWiNFO, browsers, messengers, launchers, VPN clients and system utilities no longer create records even when launched from a folder named Games. Old noisy reports are hidden from the list.
-- **The widget's compact strip keeps its familiar look and never drops the essentials.** FPS, CPU and GPU load and temperatures, HID battery and the clock stay visible as the window narrows; when space runs out, extra HID devices, icons/labels and scale shrink first, not the core metrics. The minimum compact width for Studio themes is 480 DIP. A missing temperature sensor shows a dash instead of 0°.
-- **Clock and HID battery are in the header of both widget modes.** The expanded widget gets a second header row with the HID battery and clock; the compact strip keeps the clock and battery. Both can be turned off in settings. Header height is included in window sizing.
-- **PID is the last process column.** The order is Process → CPU → RAM → GPU → VRAM → PID; sorting by CPU/RAM/GPU is unchanged.
-- **Four taskbar mini-strip styles:** Aurora (glass gradient with stacked metrics), Classic (colour-coded single line with separators), Mono (strict monochrome) and Curves (CPU/GPU mini-charts beside the numbers).
-- **Metric switches for the taskbar mini-strip:** CPU, GPU, RAM, Network, Ping, FPS — any or all can be turned off. Defaults: CPU, GPU, RAM, Network, FPS. Controls live in the Web / Profiles tab → TASKBAR, NETWORK AND LAUNCH WITHOUT UAC section next to the taskbar mini-strip switch and apply immediately.
-- **Stop tracking a game or program.** In Sessions, the "Stop tracking…" button opens the list of recorded games and ignored apps. Checking a game removes its reports from history and disk, ends its active session and prevents new ones; unchecking resumes tracking. A "Not tracked: …" line appears under the heading.
-- **Larger, vertically centred logo in the expanded header** — up to 46 px at normal scale, since the clock and battery row no longer shares its line. The tracking dialog uses a dark title bar.
-- **Verified with 627/627 feature tests**, including 28 session-filter checks, 12 session-ignore checks, compact-strip renders (12 themes × widths 480–660) that always contain FPS, CPU/GPU load and temperatures, and 240 taskbar mini-strip renders (4 languages × 4 styles × 5 metric sets × 3 heights); Release build, UpdaterTests and a live isolated-profile run.
+![PulseEye Control Center — overview](docs/screenshots/v2-overview.png)
 
-### PulseEye 3.1.5 highlights
+![Game sessions — stutter analysis and A/B comparison](docs/screenshots/sessions.png)
 
-- **Fan curves now match the selected mode.** Quiet and Game display and regulate the same curves. Max is a 100% straight line, Manual is a flat line at the slider value and updates while the slider moves. Only Custom is mouse-editable; these presets and Auto show read-only previews so clicks cannot change saved points.
-- **Back to Auto fully resets the curve.** It restores the original five-point template (35 °C → 25%, 50 °C → 42%, 65 °C → 64%, 75 °C → 84%, 83 °C → 100%) and saves the reset, so an old custom curve does not return after restart.
-- **Compact strip keeps HID battery and all three buttons.** Secondary temperatures hide first, then the group scales smoothly. Mouse battery is preferred; keyboard, headset and gamepad rotate when space is available. Clear arrows: up collapses the expanded widget, down expands the strip. The Control Center button works in both modes.
-- **Verified with 559/559 feature tests**, visual rendering across 340–660 × 40–60 DIP, and a manual collapse/expand, Control Center and hide/restore walkthrough.
+Screenshots show the Russian interface; PulseEye has 10 UI languages.
 
-### PulseEye 3.1.2 highlights
+| Charts and history | Fans |
+|---|---|
+| ![Charts](docs/screenshots/v2-charts.png) | ![Fans](docs/screenshots/v2-fans.png) |
 
-- **Attack Shark X11 / X6 battery level:** read-only background HID listener for the 2.4 GHz receiver (`1D57:FA60`) and USB cable mode (`1D57:FA55`). Parses the mouse's own five-byte battery events, reports discharging / charging / fully charged and keeps the last valid reading while the mouse sleeps. No vendor commands are sent to the device.
-- **Control Center button in the compact strip:** the four-tile button now sits in the compact header as well; FPS, GPU, CPU and HID battery still fit at the minimum 340×40 DIP size.
-- **Previous 3.1.1 highlights:** refreshed widget header, Aurora unified settings, potato mode, cleaner gaming-session filtering and the LAN firewall rule for the phone dashboard.
+| HID batteries | Quick settings |
+|---|---|
+| ![Batteries](docs/screenshots/v2-batteries.png) | ![Quick settings](docs/screenshots/v2-quick-settings.png) |
 
-## PulseEye 3.1 features
+| Processes | Web / profiles |
+|---|---|
+| ![Processes](docs/screenshots/v2-processes.png) | ![Web / profiles](docs/screenshots/v2-web-profiles.png) |
 
-- **Potato mode** in Quick Settings: a lightweight profile that keeps FPS, CPU/GPU load and temperature, and disables RAM, disk, network and process polling. Turn it off to restore your previous metric selection.
-- **Control Center button** in the full widget header; the compact strip stays unchanged.
-- **Fully custom Control Center window** with its own draggable title bar, minimize, maximize and close controls instead of the standard Windows chrome.
-- **One native control center**: live overview, charts/history, processes, gaming sessions and reports, GPU/hardware fans with automatic fail-safe fan control, HID batteries, web panel/profiles and settings.
-- **10 interface languages**, 6 vertical and 6 horizontal themes, themes adapting to window size, multi-device HID battery indicators, GPU hotspot telemetry when the driver exposes it.
-- **Privacy by default**: history, ping, notifications, web server and game profiles are opt-in/local; no ads or telemetry.
+Compact strip with the clock: wide 660×60 and the minimum 400×40 (down to 320×40 without the battery indicator) — the brand name is hidden first, while metrics and time remain:
 
-## Requirements and quick start
+![Compact strip 660×60](docs/screenshots/v2-compact-wide.png)
+![Compact strip 400×40](docs/screenshots/v2-compact-narrow.png)
 
-- Windows 10/11 x64. Download `PulseEye-Setup-<version>.exe` or `PulseEye-<version>-win-x64.zip` from [Releases](https://github.com/Volmemarus362/PulseEye/releases) and verify SHA-256 against `SHA256SUMS.txt`.
-- Portable ZIP: extract the whole archive, run `PulseEye.exe`. Windows SmartScreen may warn because the project has no Authenticode certificate; verify the checksum and source before allowing it.
-- For CPU/motherboard/SSD temperatures and FPS install/start the sensor helper when prompted. Admin access is not required for basic CPU load, RAM, GPU load and generic disk activity.
+| Horizontal Horizon | Vertical Graphite |
+|---|---|
+| ![Horizon](docs/screenshots/widget-horizontal-horizon.png) | ![Graphite](docs/screenshots/widget-vertical-graphite.png) |
+
+| Compact strip | Settings |
+|---|---|
+| ![Compact strip](docs/screenshots/widget-compact.png) | ![Settings](docs/screenshots/settings.png) |
+
+## Download and run
+
+The recommended way is the installer:
+
+1. Download `PulseEye-Setup-<version>.exe` from the repository **Releases** page (see the [latest release](https://github.com/Volmemarus362/PulseEye/releases/latest)).
+2. Verify the SHA-256 of the file against `SHA256SUMS.txt` from the same release. The file has two lines: the installer and the portable archive.
+3. Run the installer and choose who the program is for. "Just me" installs to `%LOCALAPPDATA%\Programs\PulseEye` without administrator rights. "All users" installs to `Program Files` with a UAC prompt; only this option supports launching the helper without a UAC prompt. Desktop shortcut and autostart are optional.
+4. Uninstall via "Settings → Apps" or the "Uninstall PulseEye" shortcut in the Start menu. User settings in `%APPDATA%\PulseEye` are not deleted on uninstall.
+
+Portable option: download `PulseEye-<version>-win-x64.zip`, verify its hash and extract the **whole folder** (for example to `C:\Apps\PulseEye`). No installation is needed: it is a self-contained build for 64-bit Windows 10/11 with .NET and the required components inside. For a manual update, close the program and replace the files: settings and session reports live separately in `%APPDATA%\PulseEye`.
+
+```powershell
+# Example for version 4.0.3 — substitute the version you downloaded
+Get-FileHash .\PulseEye-Setup-4.0.3.exe -Algorithm SHA256
+Get-FileHash .\PulseEye-4.0.3-win-x64.zip -Algorithm SHA256
+```
+
+### First launch and the Windows warning
+
+The build is **not code-signed**, so Windows SmartScreen may warn once about launching the downloaded EXE. That warning is about the missing digital signature, not a malware detection.
+
+- Make sure you downloaded the file from the official Releases section and that its SHA-256 matches `SHA256SUMS.txt`.
+- The installer is distributed without a paid digital signature, so SmartScreen may show an "Unknown publisher" warning. For the portable archive you can remove the internet mark before extracting: **Properties of the archive → Unblock → OK**, or `Unblock-File .\PulseEye-<version>-win-x64.zip`.
+- If the warning already appeared on launch: **More info → Run anyway** (or accept the launch in the "Windows Security" window). After the first approved launch PulseEye removes the internet mark from its own EXE/DLL files, so the warning does not appear for them again.
+
+The only way to fully remove the first warning for new users is code signing (Authenticode) and reputation with Microsoft; see [SECURITY.md](SECURITY.md) and [CODE_SIGNING.md](CODE_SIGNING.md).
+
+### Sensor helper
+
+CPU load, per-core graphs, RAM, drive information, SSD activity and NVIDIA metrics including power draw work without administrator rights. CPU, motherboard and drive temperatures, GPU Hot Spot, FPS and full AMD/Intel metrics require the helper.
+
+In an all-users install (in `Program Files`), when PulseEye starts with sensors that need the helper enabled, Windows shows UAC — press **Yes**. The helper is launched as the same `PulseEye.exe --helper`, without installing a service. Sensors are accessed through the official PawnIO driver. If it is missing, after the UAC confirmation the helper installs it automatically, without a separate question, from the bundled official installer `Resources\PawnIO_setup.exe`; uninstall the driver via "Installed apps" in Windows. FPS is measured by the official PresentMon via ETW. The helper can be stopped or started manually in settings. If UAC is declined, cards show "helper needed" and the other metrics keep working. In a "Just me" install and in the portable build the elevated helper does not run: metrics that need it stay unavailable with a hint to install the program for all users into `Program Files`.
+
+## Metrics
+
+| Metric | What it shows | Source |
+|---|---|---|
+| GPU load | Graphics processor load | NVIDIA NVML; AMD/Intel — Windows counters or LibreHardwareMonitor + helper |
+| GPU temperature | Graphics card die temperature | NVIDIA NVML; AMD/Intel — LibreHardwareMonitor + helper |
+| GPU Hot Spot | Hottest point on the die | LibreHardwareMonitor + helper |
+| VRAM | Used / total video memory | NVIDIA NVML; AMD/Intel — Windows counters or LibreHardwareMonitor + helper |
+| GPU power | Graphics card power draw, W | NVIDIA NVML; AMD/Intel — LibreHardwareMonitor + helper |
+| CPU load | Total load + graph | Windows counters |
+| CPU temperature | Package temperature; fallback is the maximum across cores | LibreHardwareMonitor + helper |
+| Per-core load | Mini-charts of threads | Windows counters |
+| RAM | Used / total, fill bar | Windows API |
+| Memory speed | Frequency, module count, capacity, channels | WMI |
+| FPS in game | Frames per second of the active application, its name and icon | PresentMon + helper |
+| SSD temperature | Temperature of the selected drive | LibreHardwareMonitor + helper |
+| SSD load | Activity of the selected physical drive, % | Windows counters |
+| Motherboard temperature | SuperIO sensor | LibreHardwareMonitor + helper |
+| Network | Receive and send rate, Mbit/s | Network adapter counters |
+| Ping | Latency, jitter and packet loss | ICMP, off by default |
+
+If a sensor is unavailable, the widget shows "—", "no sensor" or "helper needed". NVIDIA requires an installed driver. AMD and Intel expose name, load and VRAM without the helper; temperature, Hot Spot, power, fan RPM and clocks appear with the helper. Fan control and Power Limit work on NVIDIA only.
+
+## Controls
+
+| Action | How |
+|---|---|
+| Move the widget | Drag an empty area |
+| Resize | Drag any edge, corner or the gripper in the bottom-right corner |
+| Scale everything | Settings slider or `Ctrl + mouse wheel` over the widget |
+| Collapse to the compact strip | Chevron button in the header, or the Settings/tray item |
+| Hide completely | Square button in the header; bring it back by clicking the tab or the tray item |
+| Click-through | `Ctrl+Alt+L`; press again or use the tray menu to restore normal mode |
+| Collapse / expand the compact strip | `Ctrl+Alt+H` or the chevron button in the header |
+| Settings | `Ctrl+Alt+S`, launching the EXE again, or the tray menu |
+| Control Center: overview, charts, processes, reports | Tray menu → "Control Center…"; reopen from Settings |
+| Tray menu | Right-click the PulseEye tray icon or the widget |
+
+Actions apply instantly and are saved. Switching the format centres the widget on the current monitor. Hotkeys are changed in "Control Center → Quick".
+
+## Settings and data storage
+
+Settings file: `%APPDATA%\PulseEye\settings.json` (atomic write). If that folder is unavailable, `%LOCALAPPDATA%\PulseEye\settings.json` or `data\settings.json` next to the program is used. If the file could not be read at startup, autosaving is blocked until restart, and the Control Center shows a warning with the path to a `settings.json.bad-<date-time>` backup and a "Save over (with backup)" button.
+
+Saved: window position and size, format, design per format, compact strip sizes, metric order and visibility, selected drives, language, opacity, refresh rate, always-on-top, click-through, tab visibility and coordinates, autostart, clock display, global hotkeys, tray icon mode, history length, top-process rows, fan mode and thresholds, web panel and PIN, game profiles, notification thresholds, fan curve, ping, taskbar mini-strip settings and the list of games excluded from tracking. Settings from previous versions load automatically; missing fields get safe defaults. Game-session reports live in `session-reports.json` in the same data folder.
+
+- **Autostart:** primarily a `PulseEye` value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with the `--autostart` argument; if policy blocks the registry write, a shortcut in the Startup folder is created. The result is verified and shown in Settings; diagnostics go to `%LOCALAPPDATA%\PulseEye\autostart.log`.
+- **Desktop shortcut:** the "Create desktop shortcut" button at the bottom of the behaviour section in Settings, or the tray menu item. Creates `PulseEye.lnk` with the app icon. Settings are not changed. See [PRIVACY.md](PRIVACY.md) for details.
 
 ## Build from source
 
+Requirements: Windows 10/11 x64 and [.NET SDK 9](https://dotnet.microsoft.com/download/dotnet/9.0).
+
 ```powershell
-git clone https://github.com/Volmemarus362/PulseEye.git
+git clone https://github.com/Volmemarus362/PulseEye.git PulseEye
 cd PulseEye
 dotnet build .\PulseEye.csproj -c Release
 dotnet run --project .\PulseEye.csproj -c Release
+```
+
+Tests are console runners (not `dotnet test`); details and requirements are in [CONTRIBUTING.md](CONTRIBUTING.md):
+
+```powershell
+dotnet run --project .\tests\UpdaterTests\UpdaterTests.csproj -c Release -- --offline
+dotnet run --project .\tests\FeatureTests\FeatureTests.csproj -c Release
+```
+
+Building a release also requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`ISCC.exe`). The installer, portable archive and checksums are produced by the script:
+
+```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps1
 ```
 
-The packaging script publishes a self-contained `win-x64` build to `publish\`, creates archives and checksums in `dist\`, and builds the Inno Setup installer when ISCC is available. `publish\`, `dist\`, `bin\`, `obj\` and `.uitest\` are not committed.
+It publishes a `win-x64` self-contained build to `publish/`, creates the portable archive `PulseEye-<version>-win-x64.zip` and the installer `PulseEye-Setup-<version>.exe` in `dist/` and writes `dist/SHA256SUMS.txt`. The folders `publish/`, `dist/`, `bin/`, `obj/` and `.uitest/` are excluded from Git.
 
-## Safety, updates and privacy
+Third-party components: .NET, [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), [PresentMon](https://github.com/GameTechDev/PresentMon), [PawnIO](https://github.com/namazso/PawnIO). The complete license list is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); PresentMon and PawnIO texts ship in the `Resources` folder.
 
-- Optional update check reads public GitHub Releases; updates install only when a release installer and matching SHA-256 are available, and may still show SmartScreen for unsigned binaries. PulseEye does not bypass Windows security warnings.
-- Fan control uses NVIDIA NVML or supported LibreHardwareMonitor controls; firmware auto mode resumes on exit, lost control, or critical temperature. Motherboard/CPU control depends on the detected controller and may be unavailable.
-- See [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Third-party components include .NET, LibreHardwareMonitor, PresentMon and PawnIO under their respective licenses.
+## Documentation
+
+- [CHANGELOG.md](CHANGELOG.md) — version history.
+- [RELEASE_NOTES.md](RELEASE_NOTES.md) — text for the current GitHub Release.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — build, tests, code style and PR rules.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — code of conduct.
+- [SECURITY.md](SECURITY.md) — security model and vulnerability reporting.
+- [PRIVACY.md](PRIVACY.md) — what the program reads and stores locally.
+- [RISKS.md](RISKS.md) — risks and limitations.
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — third-party components and licenses.
+- [CODE_SIGNING.md](CODE_SIGNING.md) and [docs/SIGNING_AND_DISTRIBUTION.md](docs/SIGNING_AND_DISTRIBUTION.md) — code signing, `winget` and `Scoop`.
 
 ## Contributors
 
 - [Volmemarus362](https://github.com/Volmemarus362) — author and maintainer.
 - [Vorand3Dart](https://github.com/Vorand3Dart) — the 3.0.0 update.
 
-[License: MIT](LICENSE) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
+## License
+
+This project is distributed under the **MIT** license — see [LICENSE](LICENSE).
