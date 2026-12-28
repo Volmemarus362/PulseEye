@@ -26,6 +26,7 @@ internal static class SafetyTests
         T.Run(FanSupervisor);
         T.Run(ElevatedTask);
         T.Run(TrustedChecks);
+        T.Run(ZoneMark);
         T.Run(PipeTrust);
         T.Run(Updates);
         T.Run(UpdateHardening);
@@ -101,6 +102,34 @@ internal static class SafetyTests
             T.Check(reloaded.Language == "en", "settings: the saved change is read back");
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { } }
+
+        // PIN веб-панели не должен попадать в диагностический отпечаток и журнал.
+        var secret = new AppSettings { WebPanelEnabled = true, WebPanelPort = 9845, WebPanelToken = "135790" };
+        string fingerprint = SettingsService.Fingerprint(secret);
+        T.Check(!fingerprint.Contains("135790") && fingerprint.Contains("web=True:9845"),
+            "diagnostics: fingerprint reports web panel state without its PIN");
+
+        // Изолированный экземпляр (PULSEEYE_DATA_DIR) пишет диагностику в свой каталог,
+        // а не в общий %LOCALAPPDATA%\PulseEye\settings.log.
+        string isoRoot = Path.Combine(Path.GetTempPath(), "pulseeye-iso-" + Guid.NewGuid().ToString("N"));
+        string? previousDataDir = Environment.GetEnvironmentVariable("PULSEEYE_DATA_DIR");
+        string marker = "iso-log-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Directory.CreateDirectory(isoRoot);
+            Environment.SetEnvironmentVariable("PULSEEYE_DATA_DIR", isoRoot);
+            SettingsService.Note(marker);
+            string isoLog = Path.Combine(isoRoot, "settings.log");
+            string mainLog = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseEye", "settings.log");
+            bool inMain = File.Exists(mainLog) && File.ReadAllText(mainLog).Contains(marker);
+            T.Check(File.Exists(isoLog) && File.ReadAllText(isoLog).Contains(marker) && !inMain,
+                "diagnostics: isolated PULSEEYE_DATA_DIR receives settings.log records");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PULSEEYE_DATA_DIR", previousDataDir);
+            try { Directory.Delete(isoRoot, recursive: true); } catch { }
+        }
 
         // Штамп сохранения важнее времени изменения файла: копирование, синхронизация и
         // переустановка меняют mtime, и старый профиль в Roaming мог «перебить» свежий
@@ -540,6 +569,41 @@ internal static class SafetyTests
         public object SyncRoot { get; } = new();
         public IReadOnlyList<IHardware> Hardware { get; } = Array.Empty<IHardware>();
         public void UpdateAll() { }
+    }
+
+    private static void ZoneMark()
+    {
+        // A9: снимаем метку Интернета только с собственных PulseEye.exe/PulseEye.dll в корне
+        // приложения; чужие файлы и вложенные подпапки не трогаем.
+        string root = Path.Combine(Path.GetTempPath(), "pulseeye-zone-" + Guid.NewGuid().ToString("N"));
+        bool HasZone(string path)
+        {
+            try { return File.Exists(path + ":Zone.Identifier") && File.ReadAllText(path + ":Zone.Identifier").Length > 0; }
+            catch { return false; }
+        }
+        void Mark(string path)
+        {
+            File.WriteAllText(path, "x");
+            File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+        }
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "nested"));
+            string ownExe = Path.Combine(root, "PulseEye.exe");
+            string ownDll = Path.Combine(root, "PulseEye.dll");
+            string foreign = Path.Combine(root, "foreign.dll");
+            string nestedExe = Path.Combine(root, "nested", "PulseEye.exe");
+            Mark(ownExe);
+            Mark(ownDll);
+            Mark(foreign);
+            Mark(nestedExe);
+            int removed = ZoneUnblocker.TryClearOwnFiles(root, new[] { "PulseEye.exe", "PulseEye.dll" });
+            T.Check(removed == 2 && !HasZone(ownExe) && !HasZone(ownDll),
+                "zone: own top-level binaries lose the internet mark");
+            T.Check(HasZone(foreign) && HasZone(nestedExe),
+                "zone: foreign files and nested subfolders keep their Zone.Identifier");
+        }
+        finally { try { Directory.Delete(root, recursive: true); } catch { } }
     }
 
     private static void PipeTrust()
