@@ -593,8 +593,10 @@ public sealed class NvmlSensor : IGpuFanDevice
         {
             try
             {
-                bool isPath = candidate.IndexOf(Path.DirectorySeparatorChar) >= 0 || candidate.IndexOf(Path.AltDirectorySeparatorChar) >= 0;
-                if (isPath && !File.Exists(candidate))
+                // Загружаем nvml.dll только по полному пути внутри System32 и только если файл и его папка
+                // недоступны для записи обычному пользователю: иначе библиотеку можно подменить рядом с
+                // приложением, и она выполнится в повышенном помощнике.
+                if (!IsTrustedLibraryPath(candidate))
                 {
                     if (loadError.IsEmpty) loadError = new LocText("{0} не найден", candidate);
                     continue;
@@ -866,11 +868,35 @@ public sealed class NvmlSensor : IGpuFanDevice
         try
         {
             string sys = Environment.SystemDirectory;
-            if (!string.IsNullOrWhiteSpace(sys)) list.Add(Path.Combine(sys, "nvml.dll"));
+            if (string.IsNullOrWhiteSpace(sys)) return list.ToArray();
+            string direct = Path.Combine(sys, "nvml.dll");
+            if (File.Exists(direct)) list.Add(direct);
+            // Драйвер NVIDIA кладёт копию в DriverStore; её права проверяются так же строго.
+            string repo = Path.Combine(sys, "DriverStore", "FileRepository");
+            if (Directory.Exists(repo))
+                foreach (string dir in Directory.EnumerateDirectories(repo, "nv*.inf_*"))
+                {
+                    string file = Path.Combine(dir, "nvml.dll");
+                    if (File.Exists(file)) list.Add(file);
+                }
         }
         catch { }
-        list.Add("nvml.dll");
         return list.ToArray();
+    }
+
+    private static bool IsTrustedLibraryPath(string path)
+    {
+        try
+        {
+            string full = Path.GetFullPath(path);
+            string sys = Path.GetFullPath(Environment.SystemDirectory);
+            string prefix = sys.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!File.Exists(full)) return false;
+            string? dir = Path.GetDirectoryName(full);
+            return dir != null && TrustedPath.IsAdminOnlyWritable(full) && TrustedPath.IsAdminOnlyWritable(dir);
+        }
+        catch { return false; }
     }
 
     private static NvmlApi? Bind(IntPtr library, out string missing)

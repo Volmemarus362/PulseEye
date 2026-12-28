@@ -1,9 +1,14 @@
 using System.IO;
+using System.IO.Pipes;
 using System.Net;
 using System.Net.Http;
 using System.Net.WebSockets;
+using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using LibreHardwareMonitor.Hardware;
 using Microsoft.Win32;
 using PulseEye;
 using PulseEye.Controls;
@@ -20,7 +25,10 @@ internal static class SafetyTests
         T.Run(Legacy);
         T.Run(FanSupervisor);
         T.Run(ElevatedTask);
+        T.Run(TrustedChecks);
+        T.Run(PipeTrust);
         T.Run(Updates);
+        T.Run(UpdateHardening);
         T.Run(Profiles);
         T.Run(Texts);
         T.Run(() => WebPanel().GetAwaiter().GetResult());
@@ -129,6 +137,74 @@ internal static class SafetyTests
                 "settings: the save stamp is stored and read back");
         }
         finally { try { Directory.Delete(stampRoot, recursive: true); } catch { } }
+
+        // Нечитаемый при запуске файл: предупреждение пользователю, автоматическое сохранение
+        // заблокировано до перезапуска или явного решения (кнопка «Сохранить поверх»).
+        string blockedRoot = Path.Combine(Path.GetTempPath(), "pulseeye-settings-blocked-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string folder = Path.Combine(blockedRoot, "roaming");
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, "settings.json");
+            string original = """{"Language":"de","Scale":1.37,"SavedAtUtc":"2026-07-01T10:00:00Z"}""";
+            File.WriteAllText(path, original);
+            var store = new SettingsService(new[] { folder });
+            AppSettings loaded;
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                loaded = store.Load();
+                T.Check(store.SaveBlocked && !store.LoadProblem.IsEmpty, "settings: a file that cannot be read is reported to the user");
+                T.Check(!store.Save(loaded), "settings: automatic save is refused after a read failure");
+                T.Check(Math.Abs(loaded.Scale - 1) < 1e-9, "settings: fallback values are used while the file is unreadable");
+                T.Check(!store.TryUsePrimary(loaded), "settings: the unreadable profile is not overwritten by a fallback profile");
+            }
+            T.Check(File.ReadAllText(path) == original, "settings: the unreadable file is left untouched");
+            T.Check(!store.Save(loaded) && File.ReadAllText(path) == original, "settings: automatic saving stays blocked until restart");
+            var explicitProfile = new AppSettings { Language = "ja", Scale = 1.5, Theme = "ember" };
+            T.Check(store.ForceSave(explicitProfile), "settings: the user's explicit save over the file succeeds");
+            T.Check(store.LastBackupPath is { } copy && File.Exists(copy) && File.ReadAllText(copy) == original,
+                "settings: a backup is made before the unreadable file is replaced");
+            T.Check(store.LoadProblem.IsEmpty && !store.SaveBlocked, "settings: the warning is cleared after the explicit save");
+            var reread = new SettingsService(new[] { folder }).Load();
+            T.Check(reread.Language == "ja" && Math.Abs(reread.Scale - 1.5) < 1e-9 && reread.Theme == "ember",
+                "settings: the explicit save replaces the profile");
+            var after = new SettingsService(new[] { folder });
+            var afterSettings = after.Load();
+            afterSettings.Scale = 1.75;
+            T.Check(after.Save(afterSettings), "settings: automatic saving works again after the explicit save");
+
+            // Повреждённый JSON: резервная .bad-копия делается до любой перезаписи, и без явного
+            // решения пользователя файл не заменяется.
+            string corruptFolder = Path.Combine(blockedRoot, "corrupt");
+            Directory.CreateDirectory(corruptFolder);
+            string corruptPath = Path.Combine(corruptFolder, "settings.json");
+            File.WriteAllText(corruptPath, "{ это не json");
+            var corruptStore = new SettingsService(new[] { corruptFolder });
+            var fallback = corruptStore.Load();
+            var copies = Directory.GetFiles(corruptFolder, "settings.json.bad-*");
+            T.Check(corruptStore.SaveBlocked && copies.Length == 1 && File.ReadAllText(copies[0]) == "{ это не json"
+                && corruptStore.LoadProblem.ToString().Contains(copies[0]),
+                "settings: a corrupted profile is backed up and the backup is shown in the warning");
+            T.Check(!corruptStore.Save(fallback) && File.ReadAllText(corruptPath) == "{ это не json",
+                "settings: a corrupted profile is not overwritten automatically");
+            T.Check(corruptStore.ForceSave(new AppSettings { Scale = 1.25 }), "settings: explicit save over a corrupted profile succeeds");
+            T.Check(Directory.GetFiles(corruptFolder, "settings.json.bad-*").Any(f => File.ReadAllText(f) == "{ это не json")
+                && Math.Abs(new SettingsService(new[] { corruptFolder }).Load().Scale - 1.25) < 1e-9,
+                "settings: the corrupted file is kept as a backup and the new profile is readable");
+
+            // Не удалось сделать резервную копию — перезапись не выполняется.
+            string nobakFolder = Path.Combine(blockedRoot, "nobak");
+            Directory.CreateDirectory(nobakFolder);
+            string nobakPath = Path.Combine(nobakFolder, "settings.json");
+            File.WriteAllText(nobakPath, "{ not json");
+            Directory.CreateDirectory(nobakPath + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+            Directory.CreateDirectory(nobakPath + ".bad-" + DateTime.Now.AddSeconds(1).ToString("yyyyMMdd-HHmmss"));
+            var nobakStore = new SettingsService(new[] { nobakFolder });
+            nobakStore.Load();
+            T.Check(!nobakStore.ForceSave(new AppSettings { Scale = 1.6 }) && File.ReadAllText(nobakPath) == "{ not json",
+                "settings: when the backup cannot be made, the unreadable file is not overwritten");
+        }
+        finally { try { Directory.Delete(blockedRoot, recursive: true); } catch { } }
     }
 
     private static void Legacy()
@@ -339,6 +415,68 @@ internal static class SafetyTests
             && !ScheduledTaskHelper.ParseAndVerifyTaskXml("<broken", good), "task: changed target, arguments or extra action are refused");
     }
 
+    private static void TrustedChecks()
+    {
+        // Переносимая/пользовательская копия (в профиле или в DSH) не может запускать повышенный помощник.
+        string temp = Path.Combine(Path.GetTempPath(), "pulseeye-trusted-" + Guid.NewGuid().ToString("N"), "PulseEye.exe");
+        T.Check(!TrustedPath.IsProtectedInstallation(null) && !TrustedPath.IsProtectedInstallation("") && !TrustedPath.IsProtectedInstallation(temp),
+            "trusted path: a portable copy under the user profile is not a protected installation");
+        string fakePf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PulseEyeDoesNotExist_" + Guid.NewGuid().ToString("N"), "PulseEye.exe");
+        T.Check(!TrustedPath.IsProtectedInstallation(fakePf), "trusted path: the path alone is not enough, the files must be protected");
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "pulseeye-trusted-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        string tempFile = Path.Combine(tempDir, "x.dll");
+        File.WriteAllText(tempFile, "x");
+        T.Check(!TrustedPath.IsAdminOnlyWritable(tempFile) && !TrustedPath.IsAdminOnlyWritable(tempDir),
+            "trusted path: a file the user can change is not admin-only writable");
+        try { File.Delete(tempFile); Directory.Delete(tempDir, true); } catch { }
+
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string dotnet = Path.Combine(pf, "dotnet", "dotnet.exe");
+        if (File.Exists(dotnet) && TrustedPath.IsProgramTamperProof(dotnet))
+            T.Check(TrustedPath.IsProtectedInstallation(dotnet), "trusted path: a tamper-proof Program Files installation is protected");
+
+        // NVML: кандидаты — только полные пути в System32, голое имя «nvml.dll» больше не принимается.
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var nvml = typeof(NvmlSensor);
+        var build = nvml.GetMethod("BuildLibraryCandidates", flags);
+        var candidates = build?.Invoke(null, null) as string[] ?? Array.Empty<string>();
+        string sys = Path.GetFullPath(Environment.SystemDirectory);
+        string prefix = sys.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        T.Check(candidates.All(c => Path.IsPathRooted(c) && Path.GetFullPath(c).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)),
+            "nvml: library candidates are full paths inside System32");
+        var trusted = nvml.GetMethod("IsTrustedLibraryPath", flags);
+        T.Check(trusted != null && trusted.Invoke(null, new object[] { temp }) is false
+            && trusted.Invoke(null, new object[] { "nvml.dll" }) is false,
+            "nvml: a bare name or a file outside System32 is not a trusted library");
+        string kernel = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+        if (trusted != null && TrustedPath.IsAdminOnlyWritable(kernel))
+            T.Check(trusted.Invoke(null, new object[] { kernel }) is true, "nvml: an admin-protected System32 library is accepted");
+        if (candidates.Length > 0 && trusted != null)
+            T.Check(trusted.Invoke(null, new object[] { candidates[0] }) is true, "nvml: the first candidate is a trusted library");
+
+        // Сам запуск повышенного помощника из незащищённой копии отказывает до Process.Start (без окна UAC).
+        if (!TrustedPath.IsProtectedInstallation(Environment.ProcessPath))
+        {
+            string? saved = Environment.GetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE");
+            string? refused = null;
+            try
+            {
+                Environment.SetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE", null);
+                var start = typeof(HelperClient).GetMethod("StartProcess", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                try { start?.Invoke(null, null); }
+                catch (System.Reflection.TargetInvocationException ex) { refused = ex.InnerException?.Message; }
+            }
+            finally { Environment.SetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE", saved); }
+            T.Check(refused != null && refused.Contains("Program Files"),
+                $"helper: an unprotected copy cannot start the elevated helper [{refused}]");
+            bool removed = ScheduledTaskHelper.Uninstall(out LocText message);
+            T.Check(!removed && message.ToString().Contains("Program Files"),
+                $"task: an unprotected copy cannot elevate even to remove the scheduled task [{message}]");
+        }
+    }
+
     private static void Updates()
     {
         T.Check(UpdateService.IsTrustedDownloadUrl("https://github.com/Volmemarus362/PulseEye/releases/download/v3.0.0/PulseEye-Setup-3.0.0.exe")
@@ -347,10 +485,118 @@ internal static class SafetyTests
             "https://evil.test/github.com", "https://objects.githubusercontent.com.evil.test/x", "file:///c:/x.exe", "", null }.All(u => !UpdateService.IsTrustedDownloadUrl(u)), "update: other addresses are refused");
     }
 
+    private static void UpdateHardening()
+    {
+        // Непроверенный в этой сессии файл нельзя передать установщику даже под видом обновления.
+        string temp = Path.Combine(Path.GetTempPath(), "PulseEye-update-" + Guid.NewGuid().ToString("N") + ".exe");
+        try
+        {
+            File.WriteAllText(temp, "not a verified installer");
+            bool refused = false;
+            try { UpdateService.ScheduleInstaller(temp); }
+            catch (LocException ex) { refused = ex.Message.Contains("SHA-256"); }
+            T.Check(refused, "update: an installer without a verified hash in this session is refused");
+            T.Check(!File.Exists(temp + ".log"), "update: a refused installer is never launched");
+        }
+        finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
+
+        var field = typeof(UpdateService).GetField("InstallScript", BindingFlags.NonPublic | BindingFlags.Static);
+        string script = field?.GetValue(null) as string ?? "";
+        int open = script.IndexOf("::Open($env:PULSEEYE_UPDATE_SETUP,'Open','Read','Read')", StringComparison.Ordinal);
+        int start = script.IndexOf("Start-Process -FilePath $env:PULSEEYE_UPDATE_SETUP", StringComparison.Ordinal);
+        T.Check(open > 0 && start > open && script.Contains("PULSEEYE_UPDATE_SHA256") && script.Contains("SHA256]::Create()")
+            && script.Contains("if ($actual -eq $env:PULSEEYE_UPDATE_SHA256)"),
+            "update: the script hashes the file while holding it open and only then starts it");
+        T.Check(script.Contains("$lock.Dispose(); $lock = $null") && script.Contains("if ($lock) { $lock.Dispose() }"),
+            "update: the file is unlocked after the process starts and on any failure");
+    }
+
+    private sealed class FakeFanHardware : IFanHardware
+    {
+        public object SyncRoot { get; } = new();
+        public IReadOnlyList<IHardware> Hardware { get; } = Array.Empty<IHardware>();
+        public void UpdateAll() { }
+    }
+
+    private static void PipeTrust()
+    {
+        uint self = (uint)Environment.ProcessId;
+        string image = PipePeer.GetImagePath(self);
+        T.Check(Environment.ProcessPath is { Length: > 0 } own &&
+                string.Equals(Path.GetFullPath(image), Path.GetFullPath(own), StringComparison.OrdinalIgnoreCase),
+            "pipe: the image path of the client process is resolved");
+        T.Check(PipePeer.IsExpectedPulseEyeProcess(self, requireElevated: false) && PipePeer.IsCurrentUserOrInteractive(self),
+            "pipe: our own process is a valid PulseEye peer");
+        T.Check(!PipePeer.IsExpectedPulseEyeProcess(0, requireElevated: false) && !PipePeer.IsCurrentUserOrInteractive(0),
+            "pipe: an empty process id is not trusted");
+
+        T.Check(FanCommandParser.TryParse("""{"cmd":"hello","auth":"deadbeef"}""", out var withAuth, out _) && withAuth?.Auth == "deadbeef",
+            "fan: the session secret is parsed");
+        T.Check(!FanCommandParser.TryParse("""{"cmd":"hello","auth":123}""", out _, out _)
+            && !FanCommandParser.TryParse("{\"cmd\":\"hello\",\"auth\":\"" + new string('a', 129) + "\"}", out _, out _),
+            "fan: a non-string or oversized secret is refused");
+        T.Check(FanCommandParser.TryParse("""{"cmd":"hello"}""", out var noAuth, out _) && noAuth?.Auth == null,
+            "fan: an old request without the secret parses and then fails the check");
+
+        // DACL канала датчиков: без «Все пользователи» (AU) и «Authenticated Users», с текущим пользователем и запретом сети.
+        var securityMethod = typeof(SensorsHost).GetMethod("CreatePipeSecurity", BindingFlags.NonPublic | BindingFlags.Static);
+        string sddl = (securityMethod?.Invoke(null, null) as ObjectSecurity)?.GetSecurityDescriptorSddlForm(AccessControlSections.Access) ?? "";
+        string me = WindowsIdentity.GetCurrent().User?.Value ?? "";
+        // В SDDL встроенная учётная запись локального администратора сокращается до LA (например, на CI-раннерах GitHub).
+        bool meAllowed = me.Length == 0 || sddl.Contains(";;;" + me + ")")
+            || (me.EndsWith("-500", StringComparison.Ordinal) && sddl.Contains(";;;LA)"));
+        T.Check(sddl.Length > 0 && !sddl.Contains(";;;AU)") && !sddl.Contains(";;;WD)") && !sddl.Contains(";;;AC)")
+            && sddl.Contains(";;;SY)") && sddl.Contains(";;;BA)") && sddl.Contains(";;;NU)")
+            && meAllowed,
+            $"pipe: the sensor DACL denies Network and has no Everyone/Authenticated Users allow-aces [{sddl}]");
+
+        // Проверка секрета на реальном канале вентиляторов.
+        string control = "PulseEye.Fans.Test." + Guid.NewGuid().ToString("N");
+        string gpu = "PulseEye.Gpu.Test." + Guid.NewGuid().ToString("N");
+        string? saved = Environment.GetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE");
+        Environment.SetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE", "1");
+        FanHelperHost? host = null;
+        try
+        {
+            host = new FanHelperHost(new FakeFanHardware(), _ => { }, () => new FakeFan(), control, gpu, auth: "s3cret");
+            host.Start();
+            string Ask(string? secret)
+            {
+                using var client = new FanControlClient(control, secret == null ? null : () => secret);
+                client.ConnectAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                var reply = client.SendAsync(new FanCommandRequest { Cmd = "hello" }, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                return reply.Ok ? "ok" : (reply.Error.ToString().Length > 0 ? reply.Error.ToString() : "error");
+            }
+            string wrong = Ask("wrong");
+            T.Check(wrong.Contains("authentication required"), $"fan: a command with a wrong secret is rejected [{wrong}]");
+            string missing = Ask(null);
+            T.Check(missing.Contains("authentication required"), $"fan: a command without a secret is rejected [{missing}]");
+            T.Check(Ask("s3cret") == "ok", "fan: a command with the right secret is accepted");
+        }
+        finally
+        {
+            host?.Dispose();
+            Environment.SetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE", saved);
+        }
+    }
+
     private sealed class NoPowerPlans : IPowerPlanSwitcher
     {
         public Guid? GetActiveScheme() => null;
         public bool SetActiveScheme(Guid scheme) => false;
+    }
+
+    private sealed class FakePowerPlans : IPowerPlanSwitcher
+    {
+        public Guid? Active { get; set; }
+        public bool Succeed { get; set; } = true;
+        public Guid? GetActiveScheme() => Active;
+        public bool SetActiveScheme(Guid scheme)
+        {
+            if (!Succeed) return false;
+            Active = scheme;
+            return true;
+        }
     }
 
     private static void Profiles()
@@ -388,6 +634,57 @@ internal static class SafetyTests
             T.Check(New().Evaluate(Card(200), cfg) == null && new PowerPlanJournal(dir).GpuPowerLimit == null, "power: after a reboot the card's own limit is left alone");
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
+
+        // Журнал схемы питания: удаляется только после подтверждённого восстановления,
+        // а при сбое остаётся для повтора на следующем запуске.
+        string planDir = Path.Combine(Path.GetTempPath(), "PulseEye-plan-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Guid balanced = WindowsPowerPlanSwitcher.Balanced, high = WindowsPowerPlanSwitcher.HighPerformance;
+            string journalPath = Path.Combine(planDir, "power-plan.restore");
+            var planCfg = new AppSettings { GameProfilesEnabled = true, GameProfiles = new() { new GameProfileConfig { MatchProcess = "cs2", WindowsPowerPlan = "high_performance" } } };
+            var game = new SensorSnapshot { FpsOk = true, Fps = 100, FpsLabel = "cs2" };
+            var idle = new SensorSnapshot { FpsOk = false };
+            DateTime clock = new(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+
+            var power = new FakePowerPlans { Active = balanced };
+            var svc = new GameProfileService(power, TimeSpan.FromSeconds(5), () => clock, journal: new PowerPlanJournal(planDir));
+            T.Check(svc.Evaluate(game, planCfg)?.SetPowerPlan == "high_performance" && power.Active == high && File.Exists(journalPath),
+                "plan: the game scheme is applied and journaled");
+            power.Succeed = false;
+            clock = clock.AddSeconds(10);
+            var exit = svc.Evaluate(idle, planCfg);
+            T.Check(exit != null && exit.SetPowerPlan == null && power.Active == high && File.Exists(journalPath),
+                "plan: a failed restore keeps the journal");
+
+            // Перезапуск при недоступной схеме: журнал не теряется.
+            var retry = new GameProfileService(power, TimeSpan.FromSeconds(5), () => clock, journal: new PowerPlanJournal(planDir));
+            T.Check(power.Active == high && File.Exists(journalPath), "plan: a failed recovery keeps the journal for the next start");
+
+            // Следующий запуск: восстановление удалось — журнал удаляется.
+            power.Succeed = true;
+            var recovered = new GameProfileService(power, TimeSpan.FromSeconds(5), () => clock, journal: new PowerPlanJournal(planDir));
+            T.Check(power.Active == balanced && !File.Exists(journalPath), "plan: a confirmed recovery forgets the journal");
+
+            // Схему сменил сам пользователь — их выбор важнее, журнал устарел.
+            new PowerPlanJournal(planDir).Remember(balanced, high);
+            power.Active = WindowsPowerPlanSwitcher.UltimatePerformance;
+            var userChoice = new GameProfileService(power, TimeSpan.FromSeconds(5), () => clock, journal: new PowerPlanJournal(planDir));
+            T.Check(power.Active == WindowsPowerPlanSwitcher.UltimatePerformance && !File.Exists(journalPath),
+                "plan: a scheme changed by the user is left alone and the journal is forgotten");
+
+            // Windows не сообщила активную схему — журнал остаётся.
+            new PowerPlanJournal(planDir).Remember(balanced, high);
+            power.Active = null;
+            var unknown = new GameProfileService(power, TimeSpan.FromSeconds(5), () => clock, journal: new PowerPlanJournal(planDir));
+            T.Check(File.Exists(journalPath), "plan: an unknown active scheme keeps the journal");
+
+            // Битый журнал — удаляется с диагностикой.
+            File.WriteAllText(journalPath, "not-a-journal");
+            var broken = new GameProfileService(power, TimeSpan.FromSeconds(5), () => clock, journal: new PowerPlanJournal(planDir));
+            T.Check(!File.Exists(journalPath), "plan: a corrupted journal is dropped");
+        }
+        finally { if (Directory.Exists(planDir)) Directory.Delete(planDir, recursive: true); }
     }
 
     private static void Texts()

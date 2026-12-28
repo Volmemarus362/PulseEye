@@ -38,7 +38,7 @@ public sealed class FanControlService : IDisposable
 {
     private readonly HelperClient? _helper;
     private readonly FanControlOptions _options;
-    private readonly FanControlClient _client = new();
+    private readonly FanControlClient _client;
     private readonly object _sync = new();
     private readonly Dictionary<string, double> _manual = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _presetApplied = new(StringComparer.Ordinal);
@@ -69,6 +69,7 @@ public sealed class FanControlService : IDisposable
     {
         _helper = helper;
         _options = options ?? new FanControlOptions();
+        _client = new FanControlClient(FanProtocol.ControlPipeName, _helper == null ? null : () => _helper.SessionSecret);
         _statusText = _helper == null ? "Прямое подключение к каналу управления" : "Помощник не запущен";
         _snapshot = new FanStateSnapshot
         {

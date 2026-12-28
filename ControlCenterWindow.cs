@@ -38,6 +38,10 @@ public sealed class ControlCenterWindow : Window
     private readonly AlertService? _alerts;
     private readonly WebPanelServer? _webPanel;
     private readonly GameProfileService? _profiles;
+    private readonly SettingsService? _store;
+    private Border? _warningBanner;
+    private TextBlock? _warningText;
+    private Button? _forceSaveButton;
     private readonly DispatcherTimer _timer;
     private StackPanel? _batteryRows;
     private TextBlock? _batteryStatus;
@@ -137,7 +141,7 @@ public sealed class ControlCenterWindow : Window
 
     public ControlCenterWindow(MonitorService monitor, HistoryJournal journal, SessionAnalyzer sessions,
         AppSettings settings, Action apply, Action openSettings, Action? requestHelper = null, Func<string, bool>? installUpdate = null,
-        AlertService? alerts = null, WebPanelServer? webPanel = null, GameProfileService? profiles = null)
+        AlertService? alerts = null, WebPanelServer? webPanel = null, GameProfileService? profiles = null, SettingsService? store = null)
     {
         ApplyPalette(string.Equals(settings.UiStyle, "classic", StringComparison.OrdinalIgnoreCase));
         _monitor = monitor;
@@ -151,6 +155,7 @@ public sealed class ControlCenterWindow : Window
         _alerts = alerts;
         _webPanel = webPanel;
         _profiles = profiles;
+        _store = store;
         _lhmFans = new FanControlService(_monitor.Helper);
 
         Title = Loc.T("PulseEye — Центр управления");
@@ -238,16 +243,37 @@ public sealed class ControlCenterWindow : Window
 
         var body = new Grid { Margin = new Thickness(18, 12, 18, 16) };
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var navBorder = new Border { Background = Solid("#111B33"), BorderBrush = Solid("#303F69"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(19), Padding = new Thickness(10, 5, 7, 5), HorizontalAlignment = HorizontalAlignment.Left, Child = _nav };
         Grid.SetRow(navBorder, 0);
         body.Children.Add(navBorder);
+
+        // Предупреждение о непрочитанном профиле настроек: видно на всех вкладках, пока
+        // пользователь не перезапустит приложение или сам не решит сохранить поверх (с бэкапом).
+        var warn = new Border { Background = Solid("#3A2A14"), BorderBrush = Solid("#B98A2E"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10, 12, 10), Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+        var warnGrid = new Grid();
+        warnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        warnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _warningText = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Ink, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        _forceSaveButton = MakeButton("Сохранить поверх (с бэкапом)", (_, _) => ForceSaveOverUnreadable());
+        _forceSaveButton.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_warningText, 0);
+        Grid.SetColumn(_forceSaveButton, 1);
+        warnGrid.Children.Add(_warningText);
+        warnGrid.Children.Add(_forceSaveButton);
+        warn.Child = warnGrid;
+        Grid.SetRow(warn, 1);
+        body.Children.Add(warn);
+        _warningBanner = warn;
+
         _host.Margin = new Thickness(0, 10, 0, 0);
-        Grid.SetRow(_host, 1);
+        Grid.SetRow(_host, 2);
         body.Children.Add(_host);
         Grid.SetRow(body, 1);
         root.Children.Add(body);
         Content = root;
+        UpdateSettingsWarning();
 
         _builders = new Func<FrameworkElement>[]
         {
@@ -356,8 +382,37 @@ public sealed class ControlCenterWindow : Window
         _keptEdits.Clear();
         SettingsView?.ApplyLanguage();
         SelectPage(_activeTab);
+        UpdateSettingsWarning();
         if (scroll > 0 && _pages[_activeTab].Page is ScrollViewer viewer)
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => viewer.ScrollToVerticalOffset(scroll)));
+    }
+
+    /// <summary>Показывает предупреждение о непрочитанном профиле настроек и кнопку явной замены файла.</summary>
+    private void UpdateSettingsWarning()
+    {
+        if (_warningBanner == null || _warningText == null || _forceSaveButton == null) return;
+        bool warn = _store != null && !_store.LoadProblem.IsEmpty;
+        _warningBanner.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
+        if (!warn) return;
+        _warningText.Text = _store!.LoadProblem.ToString();
+        _forceSaveButton.Visibility = _store.SaveBlocked ? Visibility.Visible : Visibility.Collapsed;
+        _forceSaveButton.Content = Loc.T("Сохранить поверх (с бэкапом)");
+    }
+
+    private void ForceSaveOverUnreadable()
+    {
+        if (_store == null) return;
+        if (MessageBox.Show(this, Loc.T("Заменить старый файл настроек текущими настройками? Прежний файл будет сохранён как резервная копия."), Loc.T("Настройки PulseEye"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (_store.ForceSave(_settings))
+        {
+            string? copy = _store.LastBackupPath;
+            MessageBox.Show(this, copy != null ? Loc.Format("Настройки сохранены. Копия прежнего файла: {0}", copy) : Loc.T("Настройки сохранены."), Loc.T("Настройки PulseEye"), MessageBoxButton.OK, MessageBoxImage.Information);
+            UpdateSettingsWarning();
+        }
+        else if (_warningText != null)
+        {
+            _warningText.Text = Loc.Format("Не удалось сохранить настройки: {0}", _store.LastError ?? "");
+        }
     }
 
     private void AddPage(string title, FrameworkElement page)

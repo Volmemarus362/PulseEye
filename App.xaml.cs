@@ -493,7 +493,7 @@ public partial class App : Application
         if (_controlCenter == null)
         {
             EnsureHistory();
-            _controlCenter = new ControlCenterWindow(_monitor, _journal!, _sessions!, _settings, ApplySettings, ShowSettings, () => _ = ToggleHelperAsync(), InstallUpdate, _alerts, _webPanel, _profiles);
+        _controlCenter = new ControlCenterWindow(_monitor, _journal!, _sessions!, _settings, ApplySettings, ShowSettings, () => _ = ToggleHelperAsync(), InstallUpdate, _alerts, _webPanel, _profiles, _store);
             _settingsWindow = _controlCenter.SettingsView;
             UpdateHelperUi();
             _controlCenter.Closed += (_, _) =>

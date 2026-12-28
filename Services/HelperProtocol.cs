@@ -54,6 +54,13 @@ public sealed class SensorPayload
     /// <summary>Что не так с датчиками; пусто — всё читается.</summary>
     public LocText Status { get; set; }
 
+    /// <summary>
+    /// Служебное приветствие помощника: сессионный секрет для каналов команд вентиляторов/GPU.
+    /// В показания и очередь PayloadQueue не попадает.
+    /// </summary>
+    public bool Handshake { get; set; }
+    public string? Auth { get; set; }
+
     private const int MaxRecentFrames = MonitorService.HistoryLength;
 
     /// <summary>
@@ -141,6 +148,21 @@ public sealed class HelperDiskTemp
 
 public static class HelperProtocol
 {
-    public const string PipeName = "PulseEye.Sensors.Helper.v1";
+    /// <summary>
+    /// Суффикс изолированного экземпляра (PULSEEYE_INSTANCE_SUFFIX): тестовые копии не должны
+    /// занимать каналы уже запущенного PulseEye. Боевой запуск без переменной не меняется.
+    /// </summary>
+    internal static readonly string InstanceSuffix = SanitizeSuffix(Environment.GetEnvironmentVariable("PULSEEYE_INSTANCE_SUFFIX"));
+
+    public static string PipeName => "PulseEye.Sensors.Helper.v1" + InstanceSuffix;
     public const string HelperArgument = "--helper";
+
+    private static string SanitizeSuffix(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        var chars = new List<char>(value.Length);
+        foreach (char c in value)
+            if (char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_') chars.Add(c);
+        return new string(chars.ToArray());
+    }
 }

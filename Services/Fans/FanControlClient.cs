@@ -17,14 +17,16 @@ public sealed class FanControlClient : IDisposable
 {
     private readonly SemaphoreSlim _io = new(1, 1);
     private readonly string _pipeName;
+    private readonly Func<string?>? _auth;
     private NamedPipeClientStream? _pipe;
     private FanLineReader? _reader;
     private volatile bool _connected;
     private int _disposed;
 
-    public FanControlClient(string pipeName = FanProtocol.ControlPipeName)
+    public FanControlClient(string? pipeName = null, Func<string?>? auth = null)
     {
         _pipeName = string.IsNullOrWhiteSpace(pipeName) ? FanProtocol.ControlPipeName : pipeName;
+        _auth = auth;
     }
 
     public bool IsConnected => _connected && _pipe != null;
@@ -42,6 +44,13 @@ public sealed class FanControlClient : IDisposable
             try
             {
                 await pipe.ConnectAsync(timeoutMs, ct).ConfigureAwait(false);
+                bool noElevate = Environment.GetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE") == "1";
+                if (!PipePeer.IsExpectedPulseEyeServer(pipe, requireElevated: !noElevate))
+                {
+                    pipe.Dispose();
+                    throw new LocException("Канал управления занят посторонним процессом — подключение отклонено.");
+                }
+                if (_auth != null) await WaitSecretAsync(ct).ConfigureAwait(false);
             }
             catch
             {
@@ -63,6 +72,14 @@ public sealed class FanControlClient : IDisposable
     {
         ThrowIfDisposed();
         if (request == null) throw new ArgumentNullException(nameof(request));
+        if (_auth != null)
+        {
+            if (string.IsNullOrEmpty(request.Auth))
+            {
+                await WaitSecretAsync(ct).ConfigureAwait(false);
+                request.Auth = _auth();
+            }
+        }
         string payload = JsonSerializer.Serialize(request, FanProtocol.Json);
         if (Encoding.UTF8.GetByteCount(payload) > FanProtocol.MaxRequestBytes)
             throw new LocException("Команда превышает допустимый размер.");
@@ -114,6 +131,16 @@ public sealed class FanControlClient : IDisposable
 
     /// <summary>Разорвать соединение (следующий Send потребует ConnectAsync).</summary>
     public void Disconnect() => DisconnectCore();
+
+    /// <summary>Секрет приходит приветствием в канале датчиков вскоре после подключения к нему.</summary>
+    private async Task WaitSecretAsync(CancellationToken ct)
+    {
+        for (int i = 0; i < 75; i++)
+        {
+            if (!string.IsNullOrEmpty(_auth?.Invoke())) return;
+            await Task.Delay(20, ct).ConfigureAwait(false);
+        }
+    }
 
     private void DisconnectCore()
     {

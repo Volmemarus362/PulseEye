@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -44,6 +45,8 @@ public static class UpdateService
     public const string UpdateFailedArgument = "--update-failed";
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
     private static readonly HttpClient Http = CreateClient();
+    // Какие установщики в этой сессии прошли сверку SHA-256: запуск непроверенного файла запрещён.
+    private static readonly ConcurrentDictionary<string, string> VerifiedInstallers = new(StringComparer.OrdinalIgnoreCase);
     public static Version CurrentVersion => typeof(UpdateService).Assembly.GetName().Version ?? new Version(2, 0);
 
     private static HttpClient CreateClient()
@@ -266,13 +269,13 @@ public static class UpdateService
         catch { return false; }
     }
 
-    /// <summary>Скачивает установщик во временную папку и сверяет SHA-256 с SHA256SUMS.txt релиза.</summary>
+    /// <summary>Скачивает установщик в папку обновлений приложения и сверяет SHA-256 с SHA256SUMS.txt релиза.</summary>
     public static async Task<string> DownloadInstallerAsync(UpdateCheckResult info, IProgress<double>? progress = null, CancellationToken ct = default)
     {
         if (info.Installer == null) throw new LocException("В последнем релизе пока нет EXE-установщика. Откройте страницу релиза.");
         if (info.Checksums == null) throw new LocException("В релизе отсутствует SHA256SUMS.txt — загрузка без проверки целостности отменена.");
         if (!IsTrustedDownloadUrl(info.Installer.DownloadUrl) || !IsTrustedDownloadUrl(info.Checksums.DownloadUrl)) RequireTrusted(null);
-        string dir = Path.Combine(Path.GetTempPath(), "PulseEye", "Updates");
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseEye", "Updates");
         Directory.CreateDirectory(dir);
         string target = Path.Combine(dir, Path.GetFileName(info.Installer.Name));
         string part = target + ".part";
@@ -329,6 +332,7 @@ public static class UpdateService
                 throw new LocException("SHA-256 скачанного установщика не совпал с суммой из релиза. Установка отменена.");
             }
             File.Move(part, target, true);
+            VerifiedInstallers[Path.GetFullPath(target)] = expected;
             return target;
         }
         catch (Exception ex)
@@ -351,11 +355,22 @@ public static class UpdateService
           $until = (Get-Date).AddSeconds(20)
           while ((Get-Date) -lt $until -and (Get-Process -Name PulseEye -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq $env:PULSEEYE_UPDATE_EXE })) { Start-Sleep -Milliseconds 400 }
           $log = '/LOG="' + $env:PULSEEYE_UPDATE_SETUP + '.log"'
-          $p = Start-Process -FilePath $env:PULSEEYE_UPDATE_SETUP -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/UPDATE=1',$log -PassThru -ErrorAction Stop
-          $null = $p.Handle
-          $p.WaitForExit()
-          $ok = $p.ExitCode -eq 0
+          # Opened read-only with FileShare.Read: no write or rename can happen before launch.
+          # The stream is closed right after Start-Process: the image is mapped and the installer may delete itself.
+          $lock = [System.IO.File]::Open($env:PULSEEYE_UPDATE_SETUP,'Open','Read','Read')
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $actual = -join ($sha.ComputeHash($lock) | ForEach-Object { $_.ToString('x2') })
+          $sha.Dispose()
+          if ($actual -eq $env:PULSEEYE_UPDATE_SHA256) {
+            $log = '/LOG="' + $env:PULSEEYE_UPDATE_SETUP + '.log"'
+            $p = Start-Process -FilePath $env:PULSEEYE_UPDATE_SETUP -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/UPDATE=1',$log -PassThru -ErrorAction Stop
+            $lock.Dispose(); $lock = $null
+            $null = $p.Handle
+            $p.WaitForExit()
+            $ok = $p.ExitCode -eq 0
+          }
         } catch { }
+        if ($lock) { $lock.Dispose() }
         if (-not $ok) { Start-Process -FilePath $env:PULSEEYE_UPDATE_EXE -ArgumentList '--update-failed' }
         """;
 
@@ -367,6 +382,8 @@ public static class UpdateService
     {
         string setup = Path.GetFullPath(installerPath);
         if (!File.Exists(setup)) throw new LocException(new LocText("Установщик не найден: {0}", setup));
+        if (!VerifiedInstallers.TryGetValue(setup, out string? expectedSha))
+            throw new LocException("Установщик не проверен по SHA-256 в этой сессии. Скачайте обновление заново.");
         string encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(InstallScript));
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         var psi = new ProcessStartInfo
@@ -384,6 +401,7 @@ public static class UpdateService
         psi.Environment["PULSEEYE_UPDATE_PID"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         psi.Environment["PULSEEYE_UPDATE_EXE"] = Environment.ProcessPath ?? "";
         psi.Environment["PULSEEYE_UPDATE_SETUP"] = setup;
+        psi.Environment["PULSEEYE_UPDATE_SHA256"] = expectedSha;
         using var started = Process.Start(psi) ?? throw new LocException("Windows не запустила установку обновления.");
     }
 

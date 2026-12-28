@@ -114,12 +114,12 @@ public sealed class MonitorService : IDisposable
         return new GpuFanInputs(ok, ok ? reading.TempC : 0, Latest.GpuHotspotC, Latest.CpuTempC);
     }
 
-    private static GpuHelperReply SendGpuHelperCommand(FanCommandRequest request)
+    private GpuHelperReply SendGpuHelperCommand(FanCommandRequest request)
     {
         bool reached = false;
         try
         {
-            using var client = new FanControlClient(FanProtocol.GpuControlPipeName);
+            using var client = new FanControlClient(FanProtocol.GpuControlPipeName, () => _helper.SessionSecret);
             client.ConnectAsync(TimeSpan.FromMilliseconds(800)).GetAwaiter().GetResult();
             reached = true;
             var response = client.SendAsync(request, TimeSpan.FromMilliseconds(1500)).GetAwaiter().GetResult();

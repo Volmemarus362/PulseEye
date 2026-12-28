@@ -295,6 +295,13 @@ public static class ScheduledTaskHelper
     {
         try
         {
+            // Переносимая/пользовательская копия ничего не запускает с правами администратора,
+            // включая удаление задачи Планировщика.
+            if (!TrustedPath.IsProtectedInstallation(exePath))
+            {
+                message = "Запуск с правами администратора доступен только для установленной версии: установите PulseEye в Program Files для всех пользователей.";
+                return false;
+            }
             using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
             var psi = new ProcessStartInfo
             {
