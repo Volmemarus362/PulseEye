@@ -385,6 +385,24 @@ public sealed class WebPanelServer : IDisposable
                 return;
             }
 
+            // PIN в адресе нужен только для первого входа (ссылки из трея, форма PIN).
+            // Браузерные страницы получают HttpOnly-cookie и редирект на адрес без token:
+            // PIN не остаётся в адресной строке, истории и журналах прокси.
+            string queryToken = ParseQueryParam(query, "token") ?? "";
+            if (queryToken.Length > 0 && AccessToken.Length > 0
+                && (route is "/" or "/index.html" or "/obs") && req.Method == "GET")
+            {
+                string kept = string.Join("&", query.Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(p => !p.Equals("token", StringComparison.OrdinalIgnoreCase)
+                        && !p.StartsWith("token=", StringComparison.OrdinalIgnoreCase)));
+                string location = route + (kept.Length > 0 ? "?" + kept : "");
+                string extra =
+                    $"Set-Cookie: pe_token={queryToken}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400\r\n" +
+                    $"Location: {location}\r\n";
+                await WriteHttpResponseAsync(stream, "302 Found", "text/plain; charset=utf-8", "", reqCts.Token, extra).ConfigureAwait(false);
+                return;
+            }
+
             if (route == "/ws" && req.Headers.TryGetValue("sec-websocket-key", out string? wsKey) && !string.IsNullOrWhiteSpace(wsKey))
             {
                 if (_wsClients.Count >= MaxWsClients)
@@ -584,6 +602,7 @@ public sealed class WebPanelServer : IDisposable
 
         string? provided = ParseQueryParam(query, "token");
         if (string.IsNullOrEmpty(provided) && headers.TryGetValue("x-pulseeye-token", out string? fromHeader)) provided = fromHeader;
+        if (string.IsNullOrEmpty(provided) && headers.TryGetValue("cookie", out string? fromCookie)) provided = ParseCookie(fromCookie, "pe_token");
         if (string.IsNullOrWhiteSpace(provided)) return Access.PinRequired;
 
         byte[] a = Encoding.UTF8.GetBytes(AccessToken);
@@ -623,7 +642,20 @@ button{width:100%;padding:10px;border:0;border-radius:10px;background:#2dd4bf;co
 
     private static string Html(string key) => WebUtility.HtmlEncode(Loc.T(key));
 
-    private static async Task WriteHttpResponseAsync(NetworkStream stream, string status, string contentType, string body, CancellationToken ct)
+    /// <summary>Значение cookie с указанным именем; null — cookie нет.</summary>
+    private static string? ParseCookie(string header, string name)
+    {
+        foreach (string part in header.Split(';'))
+        {
+            int eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            if (part[..eq].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+                return part[(eq + 1)..].Trim().Trim('"');
+        }
+        return null;
+    }
+
+    private static async Task WriteHttpResponseAsync(NetworkStream stream, string status, string contentType, string body, CancellationToken ct, string? extraHeaders = null)
     {
         byte[] payload = Encoding.UTF8.GetBytes(body);
         string header =
@@ -633,6 +665,7 @@ button{width:100%;padding:10px;border:0;border-radius:10px;background:#2dd4bf;co
             "Cache-Control: no-store\r\n" +
             "Referrer-Policy: no-referrer\r\n" +
             "X-Content-Type-Options: nosniff\r\n" +
+            (extraHeaders ?? "") +
             "Connection: close\r\n\r\n";
         byte[] hdrBytes = Encoding.ASCII.GetBytes(header);
         await stream.WriteAsync(hdrBytes, ct).ConfigureAwait(false);
@@ -918,9 +951,8 @@ function render(d){
 }
 function connect(){
   const proto=location.protocol==='https:'?'wss':'ws';
-  const tok=new URLSearchParams(location.search).get('token');
-  const qs=tok?`?token=${encodeURIComponent(tok)}`:'';
-  const ws=new WebSocket(`${proto}://${location.host}/ws${qs}`);
+  // PIN хранится в HttpOnly-cookie: страница его больше не читает из адреса.
+  const ws=new WebSocket(`${proto}://${location.host}/ws`);
   ws.onopen=()=>document.getElementById('dot').classList.remove('off');
   ws.onmessage=e=>{try{render(JSON.parse(e.data))}catch{}};
   ws.onclose=()=>{document.getElementById('dot').classList.add('off');setTimeout(connect,1500)};
@@ -980,9 +1012,8 @@ function render(d){
 }
 function connect(){
   const proto=location.protocol==='https:'?'wss':'ws';
-  const tok=new URLSearchParams(location.search).get('token');
-  const qs=tok?`?token=${encodeURIComponent(tok)}`:'';
-  const ws=new WebSocket(`${proto}://${location.host}/ws${qs}`);
+  // PIN хранится в HttpOnly-cookie: страница его больше не читает из адреса.
+  const ws=new WebSocket(`${proto}://${location.host}/ws`);
   ws.onmessage=e=>{try{render(JSON.parse(e.data))}catch{}};
   ws.onclose=()=>setTimeout(connect,1500);
 }
