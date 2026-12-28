@@ -27,6 +27,7 @@ public sealed class MonitorService : IDisposable
     private int _ticking;
     private int _fanStepQueued;
     private bool _starting;
+    private Task? _initTask;
     private int _disposed;
     private GpuFanInputs _pendingFanInputs;
     private ProcessSnapshot? _processCache;
@@ -67,7 +68,7 @@ public sealed class MonitorService : IDisposable
         _starting = true;
         // Два коротких замера подряд, чтобы уже на первом кадре была реальная загрузка ЦП.
         // Всё это — в фоне: первичный замер с перечислением процессов не должен задерживать запуск окна.
-        _ = Task.Run(InitializeAndStart);
+        _initTask = Task.Run(InitializeAndStart);
     }
 
     private async Task InitializeAndStart()
@@ -616,6 +617,10 @@ public sealed class MonitorService : IDisposable
     {
         if (_stopped) return;
         _stopped = true;
+        // Инициализация идёт в фоне (первый замер, затем создание таймера). Дожидаемся её до освобождения
+        // датчиков в Dispose: иначе выход сразу после старта мог бы попасть в уже освобождённый _gpu.
+        var init = Volatile.Read(ref _initTask);
+        if (init != null) { try { init.Wait(TimeSpan.FromSeconds(8)); } catch { } }
         var timer = Interlocked.Exchange(ref _timer, null);
         if (timer == null) return;
         using var done = new ManualResetEvent(false);

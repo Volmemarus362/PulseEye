@@ -433,6 +433,7 @@
                                                Text="Это сам PulseEye, запущенный отдельно с правами администратора. Без этих прав Windows не отдаёт температуру процессора, платы и SSD, а также FPS в играх. Нажмите кнопку — подтвердите запрос UAC, и показатели появятся." />
                                     <Button x:Name="HelperButton" Style="{StaticResource GhostButton}" Content="Запустить с правами администратора" HorizontalAlignment="Left" Margin="0,10,0,0" Click="HelperButton_Click" />
                                     <TextBlock x:Name="HelperStatusText" TextWrapping="Wrap" FontSize="10.3" Foreground="#7C8DA3" Margin="0,8,0,0" Text="Помощник не запущен" />
+                                    <CheckBox x:Name="PawnIoCheck" Style="{StaticResource CheckBoxBase}" Content="Устанавливать драйвер PawnIO для температур ЦП и платы" Margin="0,10,0,0" Checked="PawnIo_Changed" Unchecked="PawnIo_Changed" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>

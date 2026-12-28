@@ -74,6 +74,9 @@ public sealed class HelperClient : IDisposable
     /// </summary>
     internal SensorPayload? TakePending() => _pending.Take();
 
+    /// <summary>Разрешена ли установка драйвера PawnIO при запуске помощника (явное согласие пользователя).</summary>
+    public bool AllowPawnIoInstall { get; set; }
+
     public Task ToggleAsync()
     {
         if (IsActive) return StopAsync();
@@ -106,7 +109,7 @@ public sealed class HelperClient : IDisposable
     /// <summary>PULSEEYE_HELPER_NOELEVATE=1 — только для отладки: помощник без UAC, чтобы проверить канал без прав администратора.</summary>
     private static bool NoElevate => Environment.GetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE") == "1";
 
-    private static Process StartProcess()
+    private Process StartProcess()
     {
         string? exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe)) throw new LocException("Не удалось определить путь к PulseEye.exe.");
@@ -114,10 +117,11 @@ public sealed class HelperClient : IDisposable
         // Переносимая копия и папка обновлений в профиле пользователя правами администратора не поднимаются.
         if (!NoElevate && !TrustedPath.IsProtectedInstallation(exe))
             throw new LocException("Повышенный помощник (температуры ЦП и платы, FPS, кулер, лимит ГП) работает только из защищённой установки: установите PulseEye в Program Files для всех пользователей.");
+        string arguments = HelperArguments(AllowPawnIoInstall, PawnIoTrust.IsDriverInstalled());
         var psi = new ProcessStartInfo
         {
             FileName = exe,
-            Arguments = HelperProtocol.HelperArgument,
+            Arguments = arguments,
             UseShellExecute = !NoElevate,
             Verb = NoElevate ? null : "runas",
             WindowStyle = ProcessWindowStyle.Hidden,
@@ -134,6 +138,10 @@ public sealed class HelperClient : IDisposable
             throw new LocException(new LocText("Не удалось запустить помощника: {0}", ex.Message), ex);
         }
     }
+
+    /// <summary>Аргументы запуска помощника: установка драйвера PawnIO только по явному согласию пользователя.</summary>
+    internal static string HelperArguments(bool allowPawnIoInstall, bool driverInstalled) =>
+        HelperProtocol.HelperArgument + (allowPawnIoInstall && !driverInstalled ? " " + HelperProtocol.InstallPawnIoArgument : "");
 
     /// <summary>
     /// Ждёт канал помощника. null — за отведённое время канал не появился.
@@ -195,7 +203,8 @@ public sealed class HelperClient : IDisposable
             NamedPipeClientStream? pipe = null;
             // Сначала тихий запуск через Планировщик (без окна UAC) — только если задача указывает точно
             // на этот PulseEye.exe в папке, которую обычная программа изменить не может.
-            if (!NoElevate && ScheduledTaskHelper.VerifyTaskTargetMatches(Environment.ProcessPath) && ScheduledTaskHelper.TryRunSilent())
+            bool installPawnIo = AllowPawnIoInstall && !PawnIoTrust.IsDriverInstalled();
+            if (!NoElevate && !installPawnIo && ScheduledTaskHelper.VerifyTaskTargetMatches(Environment.ProcessPath) && ScheduledTaskHelper.TryRunSilent())
                 pipe = await WaitForPipeAsync(null, TimeSpan.FromSeconds(13), () => ScheduledTaskHelper.TryRunSilent(), token).ConfigureAwait(false);
 
             if (pipe == null)

@@ -1098,6 +1098,28 @@ public static class Loc
         Add("Канал датчиков занят посторонним процессом — подключение отклонено.", "The sensor channel is occupied by another process — connection refused.", "传感器通道被其他进程占用——已拒绝连接。", "El canal de sensores está ocupado por otro proceso: conexión rechazada.", "O canal de sensores está ocupado por outro processo — conexão recusada.", "Der Sensor-Kanal ist von einem anderen Prozess belegt — Verbindung abgelehnt.", "Le canal des capteurs est occupé par un autre processus — connexion refusée.", "センサーチャネルが別のプロセスに占有されています — 接続を拒否しました。", "센서 채널이 다른 프로세스에 의해 점유되고 있어 연결이 거부되었습니다.", "Sensör kanalı başka bir işlem tarafından kullanılıyor — bağlantı reddedildi.");
         Add("Канал управления занят посторонним процессом — подключение отклонено.", "The control channel is occupied by another process — connection refused.", "控制通道被其他进程占用——已拒绝连接。", "El canal de control está ocupado por otro proceso: conexión rechazada.", "O canal de controle está ocupado por outro processo — conexão recusada.", "Der Steuerkanal ist von einem anderen Prozess belegt — Verbindung abgelehnt.", "Le canal de contrôle est occupé par un autre processus — connexion refusée.", "制御チャネルが別のプロセスに占有されています — 接続を拒否しました。", "제어 채널이 다른 프로세스에 의해 점유되고 있어 연결이 거부되었습니다.", "Kontrol kanalı başka bir işlem tarafından kullanılıyor — bağlantı reddedildi.");
         Add("Установщик не проверен по SHA-256 в этой сессии. Скачайте обновление заново.", "The installer was not verified with SHA-256 in this session. Download the update again.", "此会话中安装程序未通过 SHA-256 校验。请重新下载更新。", "El instalador no se verificó con SHA-256 en esta sesión. Descargue la actualización de nuevo.", "O instalador não foi verificado com SHA-256 nesta sessão. Baixe a atualização novamente.", "Der Installer wurde in dieser Sitzung nicht mit SHA-256 überprüft. Laden Sie das Update erneut herunter.", "L'installateur n'a pas été vérifié avec SHA-256 dans cette session. Téléchargez à nouveau la mise à jour.", "このセッションでインストーラーが SHA-256 で検証されていません。更新を再度ダウンロードしてください。", "이 세션에서 설치 관리자가 SHA-256으로 검증되지 않았습니다. 업데이트를 다시 다운로드하세요.", "Yükleyici bu oturumda SHA-256 ile doğrulanmadı. Güncellemeyi yeniden indirin.");
+
+        // ── PawnIO: явное согласие пользователя ──
+        Add("Устанавливать драйвер PawnIO для температур ЦП и платы",
+            "Install the PawnIO driver for CPU and motherboard temperatures",
+            "安装 PawnIO 驱动以获取 CPU 和主板温度",
+            "Instalar el controlador PawnIO para las temperaturas de CPU y placa base",
+            "Instalar o driver PawnIO para temperaturas da CPU e da placa-mãe",
+            "PawnIO-Treiber für CPU- und Mainboard-Temperaturen installieren",
+            "Installer le pilote PawnIO pour les températures du CPU et de la carte mère",
+            "CPU とマザーボードの温度用に PawnIO ドライバーをインストール",
+            "CPU 및 메인보드 온도용 PawnIO 드라이버 설치",
+            "CPU ve anakart sıcaklıkları için PawnIO sürücüsünü yükle");
+        Add("Установить драйвер PawnIO для температур ЦП и платы? Он ставится официальным PawnIO_setup.exe (подпись namazso.eu, SHA-256 закреплён); потребуются права администратора.",
+            "Install the PawnIO driver for CPU and motherboard temperatures? It is installed by the official PawnIO_setup.exe (signed by namazso.eu, SHA-256 pinned); administrator rights are required.",
+            "安装 PawnIO 驱动以获取 CPU 和主板温度？它将通过官方 PawnIO_setup.exe 安装（签名者 namazso.eu，已固定 SHA-256）；需要管理员权限。",
+            "¿Instalar el controlador PawnIO para las temperaturas de CPU y placa base? Se instala con el PawnIO_setup.exe oficial (firmado por namazso.eu, SHA-256 fijado); se necesitan permisos de administrador.",
+            "Instalar o driver PawnIO para temperaturas da CPU e da placa-mãe? Ele é instalado pelo PawnIO_setup.exe oficial (assinado por namazso.eu, SHA-256 fixado); são necessários privilégios de administrador.",
+            "PawnIO-Treiber für CPU- und Mainboard-Temperaturen installieren? Er wird mit dem offiziellen PawnIO_setup.exe installiert (signiert von namazso.eu, SHA-256 festgelegt); Administratorrechte sind erforderlich.",
+            "Installer le pilote PawnIO pour les températures du CPU et de la carte mère ? Il est installé par le PawnIO_setup.exe officiel (signé par namazso.eu, SHA-256 épinglé) ; des droits administrateur sont requis.",
+            "CPU とマザーボードの温度用に PawnIO ドライバーをインストールしますか？公式の PawnIO_setup.exe でインストールされます（署名: namazso.eu、SHA-256 固定）。管理者権限が必要です。",
+            "CPU 및 메인보드 온도용 PawnIO 드라이버를 설치할까요? 공식 PawnIO_setup.exe로 설치됩니다(서명: namazso.eu, SHA-256 고정). 관리자 권한이 필요합니다.",
+            "CPU ve anakart sıcaklıkları için PawnIO sürücüsünü yüklensin mi? Resmi PawnIO_setup.exe ile yüklenir (imzalayan namazso.eu, sabitlenmiş SHA-256); yönetici hakları gerekir.");
         return all;
     }
 }

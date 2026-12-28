@@ -1,23 +1,22 @@
-# PulseEye 4.0.3 — исправления безопасности и надёжности
+# PulseEye 4.0.4 — установщик в фирменном стиле, PawnIO по согласию и надёжный выход
 
-*Изменения на английском:* см. раздел «English summary» ниже.
+*English summary is at the end of this file.*
 
-PulseEye 4.0.3 — небольшое обновление с исправлениями, найденными при аудите 4.0.2. Оно делает надёжнее сохранение настроек, возврат схемы электропитания и защиту повышенного помощника датчиков.
+PulseEye 4.0.4 — небольшое обновление с обновлённым установщиком, явным согласием на установку драйвера PawnIO и исправлением гонки при выходе из программы.
 
-## Что исправлено
+## Что изменилось
 
-- **Настройки при повреждённом профиле.** Если `settings.json` не удалось прочитать при запуске, программа больше не перезаписывает его заводскими настройками при закрытии или изменении параметров. В «Центре управления» появляется предупреждение, а рядом с повреждённым файлом сохраняется копия `settings.json.bad-<дата-время>`. Заменить файл текущими настройками можно только вручную — кнопкой «Сохранить поверх (с бэкапом)»; копия прежнего файла создаётся до перезаписи.
-- **Схема электропитания.** Запись о схеме, которая была активна до запуска игры, теперь удаляется только после подтверждённого возврата. Если вернуть схему не удалось (например, из-за прав), попытка повторится при следующем запуске. Если вы сами сменили схему, старая запись больше не применяется.
-- **Повышенный помощник — только из защищённой установки.** Запуск помощника через UAC и через задачу Планировщика, а также запуск `PresentMon.exe` и `PawnIO_setup.exe` разрешены только из `Program Files` / `ProgramData` с административным владельцем (проверяются путь, папка и вложенные `.exe`, `.dll`, `.json`, `.config`). Копия в пользовательской папке или портативная сборка работают без повышения: датчики ЦП и платы, FPS, управление кулером и лимитом мощности в них недоступны, а программа показывает сообщение с предложением установить её в `Program Files` для всех пользователей. Библиотека NVML загружается только из `System32` или `DriverStore`.
-- **Локальные каналы помощника.** Каналы обмена с помощником больше не доступны по сети и не принимают анонимных подключений. Клиент проверяет, что отвечает тот же `PulseEye.exe` (при обычном запуске — повышенный), а помощник — что команды присылает `PulseEye.exe` вашего или интерактивного пользователя. Команды вентиляторам и лимиту мощности принимаются только с одноразовым ключом текущего сеанса.
-- **Проверка установщика обновления.** Перед запуском скачанный установщик ещё раз сверяется с SHA-256, и файл остаётся открытым на чтение до конца установки — подменить его между проверкой и запуском больше нельзя.
+- **Установщик в фирменном стиле.** Штатный мастер Inno Setup переведён на тему `modern dynamic` с фирменными иллюстрациями PulseEye. В приветствии и в диалоге выбора режима установки поясняется выбор: установка для всех пользователей в `Program Files` требует прав администратора, и только в ней доступен повышенный помощник (температуры ЦП, платы и SSD, FPS, управление кулером и лимитом мощности ГП); режим «только для меня» работает без повышения прав, эти функции в нём недоступны.
+- **Драйвер PawnIO — только по вашему согласию.** Тихая автоматическая установка драйвера отключена. Установить его можно флажком «Устанавливать драйвер PawnIO для температур ЦП и платы» в настройках помощника и подтверждением: только тогда, после согласия и подтверждения UAC, помощник запустит вложенный официальный `Resources\PawnIO_setup.exe` (и только если драйвера ещё нет). Перед запуском проверяются SHA-256 установщика и подпись Authenticode с закреплённым отпечатком сертификата подписанта `namazso.eu`.
+- **Закрытие во время запуска.** При выходе программа дожидается фоновой инициализации датчиков (до 8 секунд), поэтому закрытие сразу после запуска больше не может привести к обращению к уже освобождённым датчикам.
+- **Документация веб-панели.** В `SECURITY.md` и README добавлено описание HttpOnly-cookie `pe_token`: после первого входа браузер переходит на адрес без PIN; `?token=` и `X-PulseEye-Token` остаются для скриптов и API.
 
 ## Проверка
 
-- Функциональные тесты: **823 пройдено, 0 провалено**.
-- UpdaterTests в офлайн-режиме (версия 4.0.3) — пройдены.
+- Функциональные тесты: **837 пройдено, 0 провалено**.
+- UpdaterTests в офлайн-режиме (версия 4.0.4) — пройдены.
 - Release-сборка без ошибок и предупреждений, установщик Inno Setup собран.
-- Вручную проверены запуск повышенного помощника из `Program Files` и отказ для копии в пользовательской папке.
+- Экраны установщика проверены вручную: приветствие, выбор режима установки, выбор папки, дополнительные задачи, готовность к установке.
 
 ## Важно до установки
 
@@ -25,14 +24,26 @@ PulseEye 4.0.3 — небольшое обновление с исправлен
 
 ## Файлы релиза
 
-- `PulseEye-Setup-4.0.3.exe` — установщик для Windows 10/11 x64 (рекомендуется).
-- `PulseEye-4.0.3-win-x64.zip` — портативная автономная сборка (распаковать всю папку; повышенный помощник датчиков в ней не запускается).
+- `PulseEye-Setup-4.0.4.exe` — установщик для Windows 10/11 x64 (рекомендуется; для повышенного помощника выберите установку для всех пользователей в `Program Files`).
+- `PulseEye-4.0.4-win-x64.zip` — портативная автономная сборка (распаковать всю папку; повышенный помощник датчиков в ней не запускается).
 - `SHA256SUMS.txt` — контрольные суммы обоих файлов.
 
-## English summary (4.0.3)
+## English summary (4.0.4)
 
-- **Settings with a corrupt profile.** If `settings.json` cannot be read at startup, the app no longer overwrites it with factory defaults on exit or when settings change. The Control Center shows a warning, a copy `settings.json.bad-<date-time>` is kept next to the corrupt file, and replacing the file with current settings is possible only manually — with the "Save over (with backup)" button, which creates a backup of the previous file before overwriting.
-- **Power plan.** The record of the plan that was active before a game launch is now deleted only after a confirmed restore. If restoring the plan fails (for example, due to permissions), the attempt is repeated on the next start. If you change the plan yourself, the old record is no longer applied.
-- **Elevated helper — only from a protected installation.** Launching the helper via UAC and the Scheduled Task, as well as `PresentMon.exe` and `PawnIO_setup.exe`, is allowed only from `Program Files` / `ProgramData` with an administrative owner (the path, folder and nested `.exe`, `.dll`, `.json`, `.config` are checked). A copy in a user folder or the portable build works without elevation: CPU and board sensors, FPS, cooler and power-limit control are unavailable, and the app shows a message suggesting installation to `Program Files` for all users. The NVML library is loaded only from `System32` or `DriverStore`.
-- **Local helper channels.** The helper's communication channels are no longer available over the network and do not accept anonymous connections. The client verifies that the same `PulseEye.exe` responds (elevated on a normal launch), and the helper verifies that commands come from `PulseEye.exe` of your or the interactive user. Fan and power-limit commands are accepted only with a one-time key of the current session.
-- **Update installer verification.** Before launching, the downloaded installer is checked against SHA-256 once more, and the file stays open for reading until installation ends, so it can no longer be swapped between verification and launch.
+- **Branded installer.** The stock Inno Setup wizard now uses the `modern dynamic` theme with PulseEye artwork. The welcome page and the install-mode dialog explain the choice: an all-users installation in `Program Files` requires administrator rights and is the only one where the elevated helper (CPU, motherboard and SSD temperatures, FPS, fan and GPU power-limit control) is available; the "Just me" mode runs without elevation and those features are unavailable there.
+- **PawnIO driver only with your consent.** The silent automatic installation is disabled. Enable it with the "Install the PawnIO driver for CPU and motherboard temperatures" checkbox in the helper settings and confirm: only then, after your consent and the UAC confirmation, does the helper run the bundled official `Resources\PawnIO_setup.exe` (and only if the driver is missing yet). Before launch it verifies the installer's SHA-256 and its Authenticode signature against the pinned certificate thumbprint of the signer `namazso.eu`.
+- **Closing during startup.** On exit the app waits for background sensor initialization (up to 8 seconds), so closing right after launch can no longer touch already-disposed sensors.
+- **Web panel documentation.** `SECURITY.md` and the READMEs now describe the HttpOnly `pe_token` cookie: after the first login the browser is redirected to a URL without the PIN; `?token=` and `X-PulseEye-Token` remain for scripts and the API.
+
+## Verification
+
+- Functional tests: **837 passed, 0 failed**.
+- UpdaterTests in offline mode (version 4.0.4) — passed.
+- Release build with no errors or warnings, Inno Setup installer built.
+- Installer pages checked manually: welcome, install mode, folder choice, additional tasks, ready to install.
+
+## Release files
+
+- `PulseEye-Setup-4.0.4.exe` — installer for Windows 10/11 x64 (recommended; choose the all-users installation into `Program Files` for the elevated helper).
+- `PulseEye-4.0.4-win-x64.zip` — portable self-contained build (extract the whole folder; the elevated sensor helper does not run in it).
+- `SHA256SUMS.txt` — checksums of both files.

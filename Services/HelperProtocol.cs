@@ -156,6 +156,8 @@ public static class HelperProtocol
 
     public static string PipeName => "PulseEye.Sensors.Helper.v1" + InstanceSuffix;
     public const string HelperArgument = "--helper";
+    /// <summary>Передаётся помощнику только при явном согласии пользователя установить драйвер PawnIO.</summary>
+    public const string InstallPawnIoArgument = "--install-pawnio";
 
     private static string SanitizeSuffix(string? value)
     {

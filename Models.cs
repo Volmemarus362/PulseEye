@@ -113,6 +113,8 @@ public sealed class AppSettings
     public bool ClickThrough { get; set; } = false;
     public bool Topmost { get; set; } = true;
     public bool AutoStart { get; set; } = false;
+    /// <summary>Явное согласие на установку драйвера PawnIO (температуры ЦП и платы). По умолчанию выключено.</summary>
+    public bool PawnIoInstallAllowed { get; set; } = false;
     /// <summary>Режим картошки: виджет показывает только FPS; обычный набор метрик сохраняется до выключения.</summary>
     public bool PotatoMode { get; set; } = false;
     public List<string>? PotatoSavedDisabledMetrics { get; set; }

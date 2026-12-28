@@ -27,7 +27,7 @@
 - **游戏会话、FPS 与 Stutter Autopsy 卡顿分析。** PresentMon 2.x 通过 ETW 提供 FPS、1% / 0.1% low、帧时间与 GPU Busy，并给出「受限于处理器还是显卡」的实时结论。会话中只记录游戏：工具、浏览器和启动器不会生成记录。每局结束后 PulseEye 会分析卡顿原因（显存不足、降频、Chrome/Defender 等后台进程），支持两局「前后」对比，并导出 Markdown 或 JSON 报告。最近 20 份报告保存在本地。不需要跟踪的游戏或程序可在「会话」页取消跟踪。
 - **无需 G HUB / Synapse / iCUE 的无线外设电量：** **Logitech HID++ 2.0**（Unifying、Logi Bolt、Lightspeed）、**Razer**（30 多款型号）、**SteelSeries**、**Corsair**、**Sony DualSense / DualShock 4**、**Xbox（XInput）**、蓝牙，以及 **Attack Shark X11/X6**（2.4 GHz 接收器 `1D57:FA60` 与有线模式 `1D57:FA55`）。PulseEye 不会修改设备设置。
 - **风扇、功耗限制与按游戏配置。** NVIDIA 风扇曲线可用鼠标编辑，温度来源可选（`GPU`、`Hotspot`、`CPU`、`Max(CPU, GPU)`），模式包括「自动」「静音」「游戏」「最大」「手动 %」；过热、NVML 出错或程序退出时会把控制权还给固件。显卡功耗限制一键切换（65% / 80% / 100% / 110%）。修改需要管理员权限，因此由助手执行命令。LibreHardwareMonitor 支持的 USB 控制器（如 NZXT Grid 和 Kraken）会通过助手显示；不支持 Corsair 控制器。按游戏配置可以把小部件折叠、开启鼠标穿透、切换风扇模式和 NVIDIA 功耗限制、选择 Windows 电源计划，并在退出后恢复原值。
-- **通过二维码访问的 Web SensorPanel 与透明 OBS Browser Source（默认关闭）：** 本地 HTTP + WebSocket 服务器，供旧手机、平板、机箱内小屏、OBS（`/obs`）、脚本（`/api/snapshot`）和实时数据（`/ws`）使用。最初仅本机可访问：`127.0.0.1:9845`。Wi-Fi/LAN 访问需单独开启并要求 PIN：PIN 已包含在二维码中，也可在页面输入，或通过 `?token=PIN` 以及 `X-PulseEye-Token` 请求头传入。连接不加密，请仅在可信网络中开启局域网访问。
+- **通过二维码访问的 Web SensorPanel 与透明 OBS Browser Source（默认关闭）：** 本地 HTTP + WebSocket 服务器，供旧手机、平板、机箱内小屏、OBS（`/obs`）、脚本（`/api/snapshot`）和实时数据（`/ws`）使用。最初仅本机可访问：`127.0.0.1:9845`。Wi-Fi/LAN 访问需单独开启并要求 PIN：PIN 已包含在二维码中，也可在页面输入。首次登录后浏览器会收到 HttpOnly cookie `pe_token` 并跳转到不含 PIN 的地址，因此 PIN 不会留在地址栏；脚本仍可通过 `?token=PIN` 或 `X-PulseEye-Token` 请求头传入。连接不加密，请仅在可信网络中开启局域网访问。
 - **通知**会提示外设电量低、显卡/处理器/SSD 过热以及显卡风扇在负载下停转，可选择声音提示。全部在「控制中心 → Web / 配置」中设置。
 - **10 种界面语言：** Русский、English、简体中文、Español、Português、Deutsch、Français、日本語、한국어、Türkçe —— 在「设置」或控制中心标题栏即时切换。
 - **免 UAC 启动助手（可选）：** 在「控制中心 → Web / 配置」中启用 Windows 计划任务。只有为所有用户安装（即位于 `Program Files`）时才可用 —— 安装程序会提供该选项。当前用户安装和便携版有意不提供该功能：位于用户可写目录中的文件可能被替换后以提升的权限运行。
@@ -98,9 +98,9 @@
 便携版：下载 `PulseEye-<version>-win-x64.zip`，核对哈希后**完整解压整个目录**（例如 `C:\Apps\PulseEye`）。无需安装：这是面向 64 位 Windows 10/11 的自包含构建，内置 .NET 和所需组件。手动更新时先关闭程序再替换文件：设置与会话报告单独保存在 `%APPDATA%\PulseEye`。
 
 ```powershell
-# 以 4.0.3 为例 —— 请替换为实际下载的版本
-Get-FileHash .\PulseEye-Setup-4.0.3.exe -Algorithm SHA256
-Get-FileHash .\PulseEye-4.0.3-win-x64.zip -Algorithm SHA256
+# 以 4.0.4 为例 —— 请替换为实际下载的版本
+Get-FileHash .\PulseEye-Setup-4.0.4.exe -Algorithm SHA256
+Get-FileHash .\PulseEye-4.0.4-win-x64.zip -Algorithm SHA256
 ```
 
 ### 首次启动与 Windows 警告
@@ -117,7 +117,7 @@ Get-FileHash .\PulseEye-4.0.3-win-x64.zip -Algorithm SHA256
 
 处理器负载、各核心图表、内存、磁盘信息、SSD 活动以及 NVIDIA 指标（含功耗）无需管理员权限。处理器、主板和磁盘温度、GPU Hot Spot、FPS 以及完整的 AMD/Intel 指标需要助手。
 
-在「为所有用户安装」（位于 `Program Files`）的情况下，开启需要助手的传感器后启动 PulseEye 时，Windows 会显示 UAC —— 请点击**「是」**。助手以同一个 `PulseEye.exe --helper` 运行，不安装服务。传感器通过官方 PawnIO 驱动访问。若驱动缺失，在确认 UAC 后助手会自动安装，不再单独询问，使用随附的官方安装程序 `Resources\PawnIO_setup.exe`；可在 Windows「已安装的应用」中卸载驱动。FPS 由官方 PresentMon 通过 ETW 测量。可在设置中手动停止或启动助手。如果拒绝 UAC，卡片会显示「需要助手」，其余功能继续工作。在「仅为我安装」和便携版中不会启动提权助手：需要助手的指标保持不可用，并提示为所有用户安装到 `Program Files`。
+在「为所有用户安装」（位于 `Program Files`）的情况下，开启需要助手的传感器后启动 PulseEye 时，Windows 会显示 UAC —— 请点击**「是」**。助手以同一个 `PulseEye.exe --helper` 运行，不安装服务。传感器通过官方 PawnIO 驱动访问。若驱动缺失，可在助手设置中勾选「安装 PawnIO 驱动以获取 CPU 和主板温度」并确认问题：只有在明确同意并确认 UAC 后，助手才会运行随附的官方安装程序 `Resources\PawnIO_setup.exe`（启动前会校验安装程序的 SHA-256 和签名）。默认不安装。可在 Windows「已安装的应用」中卸载驱动。FPS 由官方 PresentMon 通过 ETW 测量。可在设置中手动停止或启动助手。如果拒绝 UAC，卡片会显示「需要助手」，其余功能继续工作。在「仅为我安装」和便携版中不会启动提权助手：需要助手的指标保持不可用，并提示为所有用户安装到 `Program Files`。
 
 ## 指标
 
