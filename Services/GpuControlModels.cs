@@ -67,4 +67,7 @@ public sealed record FanCommandResult(bool Ok, LocText Message, int? AppliedPerc
 
     /// <summary>Команда относилась к автоматическому режиму.</summary>
     public bool Auto { get; init; }
+
+    /// <summary>A5: команда отправлена помощнику, но подтверждения нет — итог станет известен по следующему чтению.</summary>
+    public bool Unconfirmed { get; init; }
 }

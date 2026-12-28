@@ -36,8 +36,10 @@ public sealed class SettingsService
     private readonly List<string> _directories = new();
     private readonly List<string> _legacyDirectories = new();
 
-    /// <summary>Основной каталог настроек (для совместимости и диагностики).</summary>
-    public string DirectoryPath => _directories[0];
+    /// <summary>Каталог, в который реально пойдёт следующее сохранение (загруженный профиль, если он не прежнего имени).</summary>
+    public string DirectoryPath => SaveOrder().First();
+    /// <summary>Каталоги сохранения в порядке приоритета: действующий первым.</summary>
+    public IReadOnlyList<string> SaveDirectories => SaveOrder().ToList();
     public string FilePath => Path.Combine(DirectoryPath, FileName);
     public IReadOnlyList<string> CandidateDirectories => _directories;
     public string? LoadedFromPath { get; private set; }
@@ -565,13 +567,26 @@ public sealed class SettingsService
 
     // Технический отпечаток профиля для журнала — имена полей намеренно латиницей,
     // чтобы его не путать с пользовательскими строками локализации.
-    private static string Fingerprint(AppSettings s) =>
+    // PIN веб-панели сюда не входит: журнал и баг-репорт не должны раскрывать секрет.
+    internal static string Fingerprint(AppSettings s) =>
         $"theme={s.Theme}/{s.Format}/{s.VerticalTheme}/{s.HorizontalTheme} ui={s.UiStyle} scale={s.Scale} opacity={s.BackgroundOpacity} "
         + $"compact={s.Compact}({s.CompactWidth}x{s.CompactHeight}) window={s.WindowWidth}x{s.WindowHeight}@{s.WindowLeft},{s.WindowTop} "
         + $"autoStart={s.AutoStart} clock={s.ShowClock} hid={s.ShowHidBattery} ping={s.PingEnabled}/{s.PingTargetHost} "
         + $"strip={s.TaskbarStripEnabled}/{s.TaskbarStripStyle}/{s.TaskbarStripCompact}/[{string.Join(",", s.TaskbarStripMetrics)}] "
         + $"disabled=[{string.Join(",", s.DisabledMetrics)}] order={s.MetricOrder.Count} top={s.TopProcessCount} lang={s.Language} "
-        + $"potato={s.PotatoMode} web={s.WebPanelEnabled}:{s.WebPanelPort}/{s.WebPanelToken} games={s.GameProfiles.Count}";
+        + $"potato={s.PotatoMode} web={s.WebPanelEnabled}:{s.WebPanelPort} games={s.GameProfiles.Count}";
+
+    /// <summary>Каталог диагностики изолированного экземпляра (PULSEEYE_DATA_DIR), иначе null.</summary>
+    private static string? IsolatedLogDirectory()
+    {
+        try
+        {
+            string? custom = Environment.GetEnvironmentVariable("PULSEEYE_DATA_DIR");
+            if (string.IsNullOrWhiteSpace(custom)) return null;
+            return Path.GetFullPath(custom);
+        }
+        catch { return null; }
+    }
 
     /// <summary>Диагностическая запись из приложения (например, о причине выхода).</summary>
     public static void Note(string message) => Diag(message);
@@ -580,7 +595,10 @@ public sealed class SettingsService
     {
         try
         {
-            string log = Path.Combine(Path.GetTempPath(), "PulseEye-settings.log");
+            // Изолированный экземпляр пишет и резервный журнал в свой каталог, а не в общий TEMP.
+            string log = IsolatedLogDirectory() is { } isolated
+                ? Path.Combine(isolated, "PulseEye-settings.log")
+                : Path.Combine(Path.GetTempPath(), "PulseEye-settings.log");
             File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}", Utf8NoBom);
         }
         catch { }
@@ -593,7 +611,8 @@ public sealed class SettingsService
     {
         try
         {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseEye");
+            string dir = IsolatedLogDirectory()
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseEye");
             Directory.CreateDirectory(dir);
             string log = Path.Combine(dir, "settings.log");
             try

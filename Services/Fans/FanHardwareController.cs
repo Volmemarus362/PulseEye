@@ -32,6 +32,7 @@ internal sealed class FanHardwareController
     private readonly IFanHardware _hardware;
     private readonly Action<string> _log;
     private readonly object _gate;
+    private readonly Func<IReadOnlyList<FanChannelBinding>>? _scan;
     private readonly List<FanChannelBinding> _bindings = new();
     private readonly Dictionary<string, FanChannelBinding> _byId = new(StringComparer.Ordinal);
     // Каналы, которые изменил именно этот экземпляр PulseEye. Возврат в Auto касается
@@ -49,11 +50,12 @@ internal sealed class FanHardwareController
     private DateTime _lastRestoreAttemptUtc = DateTime.MinValue;
     private int _refreshes;
 
-    public FanHardwareController(IFanHardware hardware, Action<string>? log = null)
+    public FanHardwareController(IFanHardware hardware, Action<string>? log = null, Func<IReadOnlyList<FanChannelBinding>>? scan = null)
     {
         _hardware = hardware ?? throw new ArgumentNullException(nameof(hardware));
         _log = log ?? (_ => { });
         _gate = hardware.SyncRoot;
+        _scan = scan;
         Refresh();
     }
 
@@ -78,7 +80,7 @@ internal sealed class FanHardwareController
             try { _hardware.UpdateAll(); }
             catch (Exception ex) { _log("FAN refresh UpdateAll: " + ex.Message); }
             List<FanChannelBinding> scanned;
-            try { scanned = FanLhmDiscovery.Scan(_hardware.Hardware); }
+            try { scanned = _scan != null ? _scan().ToList() : FanLhmDiscovery.Scan(_hardware.Hardware); }
             catch (Exception ex)
             {
                 _log("FAN discovery error: " + ex.Message);
@@ -91,7 +93,9 @@ internal sealed class FanHardwareController
                 _bindings.Add(b);
                 if (b.Info.Available && b.Control != null) _byId[b.Info.Id] = b;
             }
-            _owned.RemoveWhere(id => !_byId.ContainsKey(id));
+            // A8: канал, который мы уже перевели в ручной режим, мог исчезнуть из пересканирования
+            // (сон видеокарты, переподключение контроллера). Не забываем его: иначе HasSoftwareChannels()
+            // станет false, а RestoreAll/SetAuto не увидят пропажу и вернуть его в Auto будет некому.
             _refreshes++;
             if (_refreshes == 1 || _refreshes % 60 == 0)
             {
@@ -110,6 +114,10 @@ internal sealed class FanHardwareController
                 }
                 _log($"FAN discovery: всего каналов {_bindings.Count}, управляемых {available}");
             }
+            // A8: если возврат в Auto не подтверждён, новый список каналов — повод повторить попытку,
+            // не дожидаясь сторожа. Успех снимает _restorePending только после реального SetDefault.
+            if (_restorePending && DateTime.UtcNow - _lastRestoreAttemptUtc >= TimeSpan.FromSeconds(1))
+                RestoreAllLocked(_pendingReason, _pendingSafety);
         }
     }
 
@@ -157,6 +165,7 @@ internal sealed class FanHardwareController
     {
         lock (_gate)
         {
+            // Учитываем и каналы, пропавшие из LHM: они всё ещё могут быть в ручном режиме.
             return _owned.Count > 0;
         }
     }
@@ -221,11 +230,25 @@ internal sealed class FanHardwareController
                     : FanApplyResult.Success;
             }
             if (!_byId.TryGetValue(channel, out var b) || b.Control == null)
+            {
+                if (_owned.Contains(channel))
+                {
+                    // A8: канал был нашим, но сейчас его нет в пересканировании. Не считаем, что он вернулся в Auto:
+                    // запоминаем ожидание, и RetryPendingRestore вернёт его, когда канал появится снова.
+                    _restorePending = true;
+                    _pendingReason = "explicit-auto";
+                    _pendingSafety = false;
+                    _lastRestoreError = channel + ": канал не найден";
+                    _lastRestoreAttemptUtc = DateTime.UtcNow;
+                    return FanApplyResult.Fail(new LocText("канал {0} сейчас не виден: возврат в Auto отложен", channel));
+                }
                 return FanApplyResult.Fail(new LocText("неизвестный или недоступный канал: {0}", channel));
+            }
             try
             {
                 b.Control.SetDefault();
                 _owned.Remove(channel);
+                if (_owned.Count == 0) { _restorePending = false; _lastRestoreError = ""; }
                 FanLhmDiscovery.RefreshDynamic(b);
                 return FanApplyResult.Success;
             }
@@ -285,6 +308,13 @@ internal sealed class FanHardwareController
                 _log("FAN SetDefault error (" + reason + "): " + ex);
             }
             try { FanLhmDiscovery.RefreshDynamic(b); } catch { }
+        }
+        // A8: пропавшие из LHM owned-каналы остаются в _owned и считаются незавершённым возвратом.
+        foreach (string id in _owned.Where(id => !_byId.ContainsKey(id)).ToList())
+        {
+            failed++;
+            errors.Add(id + ": канал не найден");
+            _log("FAN restore '" + reason + "': канал " + id + " не найден в пересканировании");
         }
         _restorePending = failed > 0;
         _lastRestoreError = string.Join("; ", errors);

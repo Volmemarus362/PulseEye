@@ -54,12 +54,23 @@ public sealed class MonitorService : IDisposable
     public LocText GpuPowerLimitStatus => _fan.PowerLimitStatus;
 
     public event Action<SensorSnapshot>? Updated;
+    /// <summary>A5: отложенный ручной лимит мощности подтвердился фактическим значением при следующем чтении.</summary>
+    public event Action? ManualPowerLimitConfirmed;
 
     public MonitorService()
     {
         _hardware = HardwareInfo.Load();
         _diskActivity = new DiskActivitySensor(_hardware.Disks.Select(d => d.Index));
         _fan = new GpuFanSupervisor(_gpu, () => _helper.IsConnected, SendGpuHelperCommand);
+    }
+
+    /// <summary>Только для тестов: подставить датчик GPU и супервизор кулера.</summary>
+    internal MonitorService(NvmlSensor gpu, GpuFanSupervisor fan)
+    {
+        _gpu = gpu;
+        _fan = fan;
+        _hardware = HardwareInfo.Load();
+        _diskActivity = new DiskActivitySensor(_hardware.Disks.Select(d => d.Index));
     }
 
     public void Start()
@@ -114,7 +125,48 @@ public sealed class MonitorService : IDisposable
 
     /// <summary>Лимит мощности GPU в процентах от штатного; null — вернуть штатный. <paramref name="waitForHelper"/> — дождаться помощника, если его нет.</summary>
     public Task<FanCommandResult> SetGpuPowerLimitPercentAsync(int? percent, bool waitForHelper = false) =>
-        EnqueueCommand(() => _fan.SetPowerLimitPercent(percent, _gpu.TryRead(out var reading) ? reading : null, waitForHelper));
+        EnqueueCommand(() =>
+        {
+            var reading = _gpu.TryRead(out var r) ? r : null;
+            var res = _fan.SetPowerLimitPercent(percent, reading, waitForHelper);
+            if (res.Ok)
+            {
+                lock (_powerConfirmSync) _pendingManualPowerPercent = null;
+            }
+            else if (res.Unconfirmed && !waitForHelper)
+            {
+                // A5: ручная команда ушла, но подтверждения нет. Запоминаем ожидаемое значение и
+                // сверим его с фактическим лимитом при следующем чтении. Команды профиля (waitForHelper)
+                // сюда не попадают: их подтверждает сам профиль.
+                double stock = reading is { PowerDefaultW: > 0 } ? reading.PowerDefaultW : reading?.PowerLimitW ?? 0;
+                int target = res.AppliedPercent is int watts && stock > 0
+                    ? (int)Math.Round(watts * 100.0 / stock)
+                    : percent ?? 100;
+                lock (_powerConfirmSync) _pendingManualPowerPercent = target;
+            }
+            return res;
+        });
+
+    private readonly object _powerConfirmSync = new();
+    private int? _pendingManualPowerPercent;
+
+    /// <summary>A5: подтверждает ручной лимит, когда видеокарта показала ожидаемое значение.</summary>
+    private void ConfirmManualPowerLimit(SensorSnapshot snapshot)
+    {
+        int target;
+        lock (_powerConfirmSync)
+        {
+            if (_pendingManualPowerPercent is not int pending) return;
+            target = pending;
+        }
+        if (CurrentPowerLimitPercent(snapshot) is not int actual || Math.Abs(actual - target) > 1) return;
+        lock (_powerConfirmSync)
+        {
+            if (_pendingManualPowerPercent != target) return;
+            _pendingManualPowerPercent = null;
+        }
+        try { ManualPowerLimitConfirmed?.Invoke(); } catch { }
+    }
 
     /// <summary>Аварийное завершение: вернуть кулер прошивке, пока процесс ещё жив.</summary>
     public void ReleaseFanOnCrash() => _fan.Close();
@@ -197,7 +249,7 @@ public sealed class MonitorService : IDisposable
         catch { }
     }
 
-    private void Tick()
+    internal void Tick()
     {
         if (_stopped || Interlocked.CompareExchange(ref _ticking, 1, 0) != 0) return;
         try
@@ -206,6 +258,7 @@ public sealed class MonitorService : IDisposable
             {
                 var light = BuildPotatoSnapshot();
                 Latest = light;
+                ConfirmManualPowerLimit(light);
                 Updated?.Invoke(light);
                 return;
             }
@@ -213,6 +266,7 @@ public sealed class MonitorService : IDisposable
             _memory.Sample();
             var snapshot = BuildSnapshot();
             Latest = snapshot;
+            ConfirmManualPowerLimit(snapshot);
             Updated?.Invoke(snapshot);
         }
         catch
@@ -249,7 +303,9 @@ public sealed class MonitorService : IDisposable
         s.GpuRecoveryAttempts = _gpu.RecoveryAttempts;
         s.GpuLastSuccess = _gpu.LastSuccess;
         s.GpuDriverVersion = _gpu.DriverVersion;
-        if (_gpu.TryRead(out var g))
+        bool nvmlOk = _gpu.TryRead(out var g);
+        double nvmlTempC = nvmlOk ? g.TempC : 0;
+        if (nvmlOk)
         {
             s.GpuOk = true;
             s.GpuVendor = "NVIDIA";
@@ -258,6 +314,9 @@ public sealed class MonitorService : IDisposable
             s.GpuLoad = g.Load;
             s.GpuTemp = g.TempC;
             s.GpuTempSensorAvailable = g.TempC > 0;
+            // A3: без этих полей профиль при выходе из игры подставлял штатный лимит вместо исходного.
+            s.GpuPowerLimitW = g.PowerLimitW;
+            s.GpuPowerDefaultW = g.PowerDefaultW;
         }
         else s.GpuStatus = _gpu.Status;
 
@@ -271,6 +330,7 @@ public sealed class MonitorService : IDisposable
         var hp = _helper.Payload;
         if (hp != null)
         {
+            if (hp.GpuHotspotC is > 0 and < 150) s.GpuHotspotC = hp.GpuHotspotC;
             if (hp.CpuTempC is > 0 and < 130) s.CpuTempC = hp.CpuTempC;
             s.CpuTempStatus = s.CpuTempC.HasValue ? "Tctl/Tdie" : "нет датчика ЦП";
             var fresh = _helper.TakePending();
@@ -279,6 +339,9 @@ public sealed class MonitorService : IDisposable
             if (s.FpsOk) s.FpsAppIcon = AppIconResolver.Resolve(_lastFpsPayload.FpsApp, _lastFpsPayload.FpsAppPath);
         }
         else _lastFpsPayload = null;
+        // A1: защита кулера должна работать и в облегчённом режиме: входы те же, что на полном пути,
+        // включая ошибку чтения NVML, Hotspot и температуру ЦП.
+        StepFan(new GpuFanInputs(nvmlOk, nvmlTempC, s.GpuHotspotC, s.CpuTempC));
         return s;
     }
 

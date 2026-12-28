@@ -1302,8 +1302,10 @@ public sealed class ControlCenterWindow : Window
     /// <summary>Режим выбран вручную, поэтому после игры профиль его уже не возвращает.</summary>
     private async void ApplyFanPolicy()
     {
-        _profiles?.NotifyManualUiChange(fan: true);
-        await _monitor.SetGpuFanPolicyAsync(GpuFanPolicy.From(_settings));
+        // A5: пользовательская настройка считается принятой только после успешной команды:
+        // при отказе профиль сохраняет намерение вернуть прежний режим после игры.
+        var res = await _monitor.SetGpuFanPolicyAsync(GpuFanPolicy.From(_settings));
+        if (res.Ok) _profiles?.NotifyManualUiChange(fan: true);
         RefreshFans();
     }
 
@@ -1314,8 +1316,8 @@ public sealed class ControlCenterWindow : Window
         RefreshPowerLimit();
         try
         {
-            _profiles?.NotifyManualUiChange(powerLimit: true);
-            await _monitor.SetGpuPowerLimitPercentAsync(percent);
+            var res = await _monitor.SetGpuPowerLimitPercentAsync(percent);
+            if (res.Ok) _profiles?.NotifyManualUiChange(powerLimit: true);
         }
         finally
         {
