@@ -196,6 +196,8 @@ Third-party components: .NET, [LibreHardwareMonitor](https://github.com/LibreHar
 
 - [CHANGELOG.md](CHANGELOG.md) — version history.
 - [RELEASE_NOTES.md](RELEASE_NOTES.md) — text for the current GitHub Release.
+- [docs/RELEASE_NOTES_TEMPLATE.md](docs/RELEASE_NOTES_TEMPLATE.md) — release notes template with an English summary.
+- [scripts/check-distribution-manifests.ps1](scripts/check-distribution-manifests.ps1) — checks the `winget` and `Scoop` manifests against the published `SHA256SUMS.txt`.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — build, tests, code style and PR rules.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — code of conduct.
 - [SECURITY.md](SECURITY.md) — security model and vulnerability reporting.
