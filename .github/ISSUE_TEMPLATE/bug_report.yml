@@ -1,0 +1,135 @@
+name: Bug report
+description: Something in PulseEye is not working as expected
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. The more diagnostics you include, the faster it can be reproduced and fixed.
+        Please do **not** post personal data (user paths with your name, e-mail, etc.) — replace them with `<user>`.
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+      placeholder: "The widget should show the CPU temperature instead of «—»."
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happens instead? Attach screenshots or a short video if useful.
+      placeholder: "The CPU temperature card shows «—» although the helper is running."
+    validations:
+      required: true
+  - type: input
+    id: pulseeye-version
+    attributes:
+      label: PulseEye version
+      description: Shown in the title bar of the Control Center or in the installer, e.g. `4.0.3`.
+      placeholder: "4.0.3"
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      description: Run `winver` and copy the full text, e.g. `Windows 11 Pro 24H2, build 26100.1742`.
+      placeholder: "Windows 11 Pro 24H2, build 26100"
+    validations:
+      required: true
+  - type: input
+    id: cpu
+    attributes:
+      label: CPU
+      placeholder: "AMD Ryzen 7 5700G"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU
+      placeholder: "NVIDIA GeForce RTX 3070"
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: GPU driver version
+      description: Control Center → Overview → «Драйвер видеокарты» / «GPU driver», e.g. `NVML 621.47`.
+      placeholder: "NVML 621.47"
+    validations:
+      required: true
+  - type: input
+    id: motherboard
+    attributes:
+      label: Motherboard and revision (if known)
+      placeholder: "B550 AORUS ELITE V2, rev. 1.x"
+    validations:
+      required: false
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation type
+      description: Where the running PulseEye.exe comes from.
+      options:
+        - All users — installer to Program Files
+        - Per-user — installer to %LOCALAPPDATA%\Programs
+        - Portable ZIP
+        - Built from source
+      default: 0
+    validations:
+      required: true
+  - type: input
+    id: settings-log
+    attributes:
+      label: Path to settings.log
+      description: Usually `%LOCALAPPDATA%\PulseEye\settings.log`. Attach the last lines or the whole file (drag it into this window).
+      placeholder: "%LOCALAPPDATA%\\PulseEye\\settings.log"
+    validations:
+      required: false
+  - type: textarea
+    id: sensors
+    attributes:
+      label: Sensors and diagnostics
+      description: |
+        Paste the relevant parts of the Sensors / Overview / Fans / HID tabs:
+        - helper status (running / not running / UAC refused),
+        - which sensor is wrong or missing,
+        - for fans: controller, RPM and duty,
+        - for HID: device name and battery reading.
+      placeholder: |
+        Helper: running
+        GPU: RTX 3070, driver 621.47, load 12%, temp 51°C
+        CPU: Ryzen 7 5700G, temp shows «—»
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start PulseEye ...
+        2. Open «Центр управления» → ...
+        3. ...
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Other monitoring or overclocking tools running at the same time (MSI Afterburner, FanControl, HWiNFO, RivaTuner Statistics Server, anti-cheat, antivirus), enabled features (web panel, profiles, taskbar strip, ping), anything unusual.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I have read [RISKS.md](https://github.com/Volmemarus362/PulseEye/blob/main/RISKS.md) and [SECURITY.md](https://github.com/Volmemarus362/PulseEye/blob/main/SECURITY.md).
+          required: true
+        - label: I am using the latest release (or the latest `main` build) and searched existing issues and discussions.
+          required: true
