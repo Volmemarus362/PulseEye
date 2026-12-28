@@ -66,12 +66,23 @@ public sealed class PowerPlanJournal
 {
     private readonly string? _path;
     private readonly string? _limitPath;
+    private readonly string[] _planPaths = Array.Empty<string>();
+    private readonly string[] _limitPaths = Array.Empty<string>();
 
-    public PowerPlanJournal(string? directory)
+    public PowerPlanJournal(string? directory, IEnumerable<string>? fallbackDirectories = null)
     {
-        if (directory == null) return;
-        _path = Path.Combine(directory, "power-plan.restore");
-        _limitPath = Path.Combine(directory, "gpu-power-limit.restore");
+        var dirs = new List<string>();
+        void Add(string? d)
+        {
+            if (!string.IsNullOrWhiteSpace(d) && !dirs.Contains(d, StringComparer.OrdinalIgnoreCase)) dirs.Add(d);
+        }
+        Add(directory);
+        if (fallbackDirectories != null) foreach (string d in fallbackDirectories) Add(d);
+        if (dirs.Count == 0) return;
+        _planPaths = dirs.Select(d => Path.Combine(d, "power-plan.restore")).ToArray();
+        _limitPaths = dirs.Select(d => Path.Combine(d, "gpu-power-limit.restore")).ToArray();
+        _path = _planPaths[0];
+        _limitPath = _limitPaths[0];
     }
 
     /// <summary>Лимит мощности GPU до игры, в процентах от штатного; null — возвращать нечего.</summary>
@@ -79,47 +90,80 @@ public sealed class PowerPlanJournal
     {
         get
         {
-            try { return _limitPath != null && File.Exists(_limitPath) && int.TryParse(File.ReadAllText(_limitPath), out int percent) && percent is > 0 and <= 200 ? percent : null; }
-            catch { return null; }
-        }
-        set
-        {
-            if (_limitPath == null) return;
-            try
+            foreach (string path in _limitPaths)
             {
-                if (value is not int percent) { File.Delete(_limitPath); return; }
-                Directory.CreateDirectory(Path.GetDirectoryName(_limitPath)!);
-                File.WriteAllText(_limitPath, percent.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                try
+                {
+                    if (File.Exists(path) && int.TryParse(File.ReadAllText(path), out int percent) && percent is > 0 and <= 200) return percent;
+                }
+                catch { }
             }
-            catch { }
+            return null;
         }
     }
 
-    public void Remember(Guid original, Guid applied)
+    /// <summary>Запоминает исходный лимит (null — удаляет запись). false — журнал записать не удалось.</summary>
+    public bool TrySetGpuPowerLimit(int? percent)
     {
-        if (_path == null) return;
+        if (_limitPath == null) return true;
+        if (percent is not int p)
+        {
+            bool all = true;
+            foreach (string path in _limitPaths)
+            {
+                try { File.Delete(path); }
+                catch { all = false; }
+            }
+            return all;
+        }
+        return TryWriteAtomic(_limitPath, p.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Пишет через временный файл: сбой посреди записи не должен испортить журнал восстановления.</summary>
+    private static bool TryWriteAtomic(string path, string text)
+    {
+        string tmp = path + "." + Environment.ProcessId + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(_path, original.ToString("D") + "|" + applied.ToString("D"));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(tmp, text, new System.Text.UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
+            return true;
         }
-        catch { }
+        catch
+        {
+            try { File.Delete(tmp); } catch { }
+            return false;
+        }
     }
 
-    public void Forget()
+    public bool Remember(Guid original, Guid applied)
     {
-        if (_path == null) return;
-        try { File.Delete(_path); } catch { }
+        if (_path == null) return true;
+        return TryWriteAtomic(_path, original.ToString("D") + "|" + applied.ToString("D"));
+    }
+
+    public bool Forget()
+    {
+        if (_path == null) return true;
+        bool all = true;
+        foreach (string path in _planPaths)
+        {
+            try { File.Delete(path); }
+            catch { all = false; }
+        }
+        return all;
     }
 
     /// <summary>Возвращает схему, которая была до игры, если сейчас всё ещё включена та, что поставил PulseEye.</summary>
     public bool RecoverAfterCrash(IPowerPlanSwitcher power)
     {
-        if (_path == null || !File.Exists(_path)) return false;
+        string? path = _planPaths.FirstOrDefault(File.Exists);
+        if (path == null) return false;
         string text;
         try
         {
-            text = File.ReadAllText(_path);
+            text = File.ReadAllText(path);
         }
         catch
         {
@@ -314,8 +358,12 @@ public sealed class GameProfileService : IDisposable
         lock (_sync)
         {
             if (_powerLimitChanged) return;
+            if (!_journal.TrySetGpuPowerLimit(null))
+            {
+                SettingsService.Note("журнал лимита мощности: файл не удалён, повтор при следующем запуске");
+                return;
+            }
             _returningLimit = null;
-            _journal.GpuPowerLimit = null;
         }
     }
 
@@ -329,7 +377,11 @@ public sealed class GameProfileService : IDisposable
             if (!settings.GameProfilesEnabled) return RestoreLocked();
 
             DateTime now = _clock();
-            string game = snapshot.FpsOk && FpsTracker.IsGameActivity(snapshot.FpsLabel) ? CleanName(snapshot.FpsLabel) : "";
+            string game = "";
+            if (snapshot.FpsOk && FpsTracker.IsGameActivity(snapshot.FpsLabel)) game = CleanName(snapshot.FpsLabel);
+            // Наблюдение прервалось (окно игры свёрнуто, счётчик кадров недоступен): накопленное
+            // кандидатом время общей игры больше не считается непрерывным.
+            else _candidate = null;
             var profile = game.Length > 0 ? MatchProfile(game, settings) : null;
             if (profile != null && !AdmitLocked(game, profile, now)) profile = null;
 
@@ -466,7 +518,6 @@ public sealed class GameProfileService : IDisposable
         _activeProfileId = null;
         _activeGame = null;
         _activeProfileName = LocText.Empty;
-        _warning = LocText.Empty;
         return action;
     }
 
@@ -476,6 +527,7 @@ public sealed class GameProfileService : IDisposable
     /// </summary>
     private ProfileAction TransitionLocked(GameProfileConfig? p, bool switched, SensorSnapshot? s, AppSettings? settings)
     {
+        _warning = LocText.Empty;
         var old = _target;
         _target = p == null ? new GameProfileConfig() : new GameProfileConfig
         {
@@ -525,17 +577,35 @@ public sealed class GameProfileService : IDisposable
                 if (!_powerLimitChanged)
                 {
                     // Прежний возврат мог ещё не дойти до видеокарты: тогда её текущий лимит — игровой, а не исходный.
-                    _prevPowerLimit = _returningLimit ?? MonitorService.CurrentPowerLimitPercent(s!);
-                    _returningLimit = null;
-                    _powerLimitChanged = true;
-                    _journal.GpuPowerLimit = _prevPowerLimit ?? 100;
+                    int? source = _returningLimit ?? MonitorService.CurrentPowerLimitPercent(s!);
+                    if (source is not int before)
+                    {
+                        // Исходный лимит неизвестен: подменять его 100% нельзя, иначе после игры останется чужое значение.
+                        _warning = new LocText("Видеокарта не сообщает лимит мощности");
+                    }
+                    else if (!_journal.TrySetGpuPowerLimit(before))
+                    {
+                        _warning = new LocText("Не удалось записать журнал восстановления — изменение не применено.");
+                    }
+                    else
+                    {
+                        _prevPowerLimit = before;
+                        _returningLimit = null;
+                        _powerLimitChanged = true;
+                        powerLimit = wanted;
+                    }
                 }
-                powerLimit = wanted;
+                else if (_prevPowerLimit is int before)
+                {
+                    // Журнал обязан быть на диске до любой команды лимита: если файл пропал, пишем его снова.
+                    if (_journal.GpuPowerLimit == before || _journal.TrySetGpuPowerLimit(before)) powerLimit = wanted;
+                    else _warning = new LocText("Не удалось записать журнал восстановления — изменение не применено.");
+                }
             }
             else if (_powerLimitChanged)
             {
                 _powerLimitChanged = false;
-                _returningLimit = _prevPowerLimit ?? 100;
+                _returningLimit = _prevPowerLimit;
                 if (_prevPowerLimit is int before && before != 100) powerLimit = before;
                 else stockLimit = true;
             }
@@ -549,7 +619,6 @@ public sealed class GameProfileService : IDisposable
 
     private string? SwitchPowerPlanLocked(string planKey)
     {
-        _warning = LocText.Empty;
         if (WindowsPowerPlanSwitcher.ParsePlanKey(planKey) is not Guid wanted)
         {
             if (!_planChanged) return null;
@@ -587,21 +656,24 @@ public sealed class GameProfileService : IDisposable
         }
         Guid original = _planChanged ? _prevPlan : active;
         // Запись на диск — до переключения: сбой между ними не должен оставить игровую схему навсегда.
-        bool Apply(Guid scheme)
+        bool Persist(Guid scheme)
         {
-            _journal.Remember(original, scheme);
-            return _power.SetActiveScheme(scheme);
+            if (_journal.Remember(original, scheme)) return true;
+            _warning = new LocText("Не удалось записать журнал восстановления — изменение не применено.");
+            return false;
         }
         Guid applied = wanted;
-        bool ok = Apply(wanted);
-        if (!ok && wanted == WindowsPowerPlanSwitcher.UltimatePerformance)
+        bool persisted = Persist(wanted);
+        bool ok = persisted && _power.SetActiveScheme(wanted);
+        if (!ok && persisted && wanted == WindowsPowerPlanSwitcher.UltimatePerformance)
         {
             applied = WindowsPowerPlanSwitcher.HighPerformance;
-            ok = Apply(applied);
+            persisted = Persist(applied);
+            ok = persisted && _power.SetActiveScheme(applied);
         }
         if (!ok)
         {
-            _warning = "Выбранной схемы питания нет на этом компьютере — она не изменена.";
+            if (_warning.IsEmpty) _warning = "Выбранной схемы питания нет на этом компьютере — она не изменена.";
             if (_planChanged) _journal.Remember(_prevPlan, _appliedPlan); else _journal.Forget();
             return null;
         }

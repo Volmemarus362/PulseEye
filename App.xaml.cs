@@ -250,6 +250,9 @@ public partial class App : Application
                 monitor.Helper.StateChanged += OnHelperStateChanged;
                 monitor.Helper.AllowPawnIoInstall = _settings.PawnIoInstallAllowed;
                 monitor.Updated += OnMonitorUpdated;
+                // A5: если ручная команда лимита не получила подтверждения, профиль узнаёт о ней,
+                // когда следующее чтение NVML покажет фактически применённое значение.
+                monitor.ManualPowerLimitConfirmed += () => _profiles?.NotifyManualUiChange(powerLimit: true);
                 monitor.Start();
                 _monitor = monitor;
                 return true;
@@ -278,7 +281,7 @@ public partial class App : Application
             _alerts = alerts;
         });
         Guard("GameProfiles", () => _profiles = new GameProfileService(looksLikeGame: GameWindowProbe.IsFullscreenForeground,
-            currentFanMode: () => _monitor?.GpuFanMode ?? "auto", journal: new PowerPlanJournal(_store.DirectoryPath)));
+            currentFanMode: () => _monitor?.GpuFanMode ?? "auto", journal: new PowerPlanJournal(_store.DirectoryPath, _store.SaveDirectories)));
         Guard("WebPanel", () =>
         {
             _webPanel = new WebPanelServer();
