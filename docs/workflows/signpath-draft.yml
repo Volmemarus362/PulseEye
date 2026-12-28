@@ -1,0 +1,256 @@
+# ЧЕРНОВИК workflow подписи PulseEye через SignPath Foundation.
+#
+# Это НЕ рабочий workflow: файл лежит в docs/workflows/, поэтому GitHub Actions его не видит.
+# Переносить в .github/workflows/ можно только после того, как владелец аккаунта:
+#   1) получил одобрение проекта в SignPath и установил GitHub App;
+#   2) добавил в Settings -> Secrets and variables -> Actions:
+#        секрет  SIGNPATH_API_TOKEN
+#        переменные SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG,
+#                   SIGNPATH_EXE_CONFIGURATION_SLUG, SIGNPATH_INSTALLER_CONFIGURATION_SLUG;
+#   3) заменил ВСЕ плейсхолдеры <PIN_...> на реальные SHA коммитов (закрепление действий, не теги)
+#      и сверил имена inputs у signpath/github-action-submit-signing-request по документации SignPath
+#      (https://github.com/signpath/github-action-submit-signing-request).
+#
+# Порядок шагов принципиален: подпись меняет содержимое файла, поэтому
+#   1) published PulseEye.exe -> 2) подпись exe -> 3) zip и установщик из подписанного exe ->
+#   4) подпись установщика -> 5) SHA256SUMS.txt -> 6) GitHub Release.
+# Текущий scripts/package-release.ps1 делает publish+zip+setup+SHA256SUMS за один проход, поэтому
+# задания ниже используют отдельные шаги dotnet publish / архивации / ISCC. Если скрипт будет
+# разделён на фазы, эти шаги можно заменить вызовами скрипта.
+#
+# Отдельное ограничение: подпись ничего не «включает» в коде продукта. До одобрения SignPath
+# релизы остаются неподписанными, а этот файл — только планом.
+
+name: Release (SignPath draft — not active)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published tag to sign and publish (vX.Y.Z)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-signpath-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact-id: ${{ steps.upload-publish.outputs.artifact-id }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@<PIN_SHA_ACTIONS_CHECKOUT>
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      - name: .NET 9 SDK
+        uses: actions/setup-dotnet@<PIN_SHA_ACTIONS_SETUP_DOTNET>
+        with:
+          dotnet-version: '9.0.x'
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Read project version and check tag
+        id: version
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -LiteralPath .\PulseEye.csproj -Raw)).Project.PropertyGroup.Version | Select-Object -First 1
+          if ("v$version" -ne "${{ inputs.tag }}") { throw "Tag ${{ inputs.tag }} does not match project version v$version" }
+          if ((Get-Content -LiteralPath .\RELEASE_NOTES.md -TotalCount 1 -Encoding utf8) -notmatch [regex]::Escape($version)) { throw "RELEASE_NOTES.md does not describe version $version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Updater parser tests
+        shell: pwsh
+        run: dotnet run --project .\tests\UpdaterTests\UpdaterTests.csproj -c Release -- --offline
+      - name: Feature tests
+        shell: pwsh
+        run: dotnet run --project .\tests\FeatureTests\FeatureTests.csproj -c Release
+      - name: Publish unsigned application folder
+        shell: pwsh
+        run: |
+          $publish = Join-Path $PWD 'publish'
+          if (Test-Path -LiteralPath $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
+          New-Item -ItemType Directory -Path $publish -Force | Out-Null
+          dotnet publish .\PulseEye.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishReadyToRun=true -p:DebugType=none -p:DebugSymbols=false -o $publish -v q -nologo
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+          foreach ($doc in @('README.md','CHANGELOG.md','PRIVACY.md','SECURITY.md','THIRD-PARTY-NOTICES.md','RELEASE_NOTES.md','RISKS.md','CODE_SIGNING.md','LICENSE')) {
+            $source = Join-Path $PWD $doc
+            if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $publish -Force }
+          }
+          $info = (Get-Item -LiteralPath (Join-Path $publish 'PulseEye.exe')).VersionInfo
+          if ($info.ProductVersion -and -not $info.ProductVersion.StartsWith("${{ steps.version.outputs.version }}")) {
+            throw "Published EXE version $($info.ProductVersion) does not match ${{ steps.version.outputs.version }}"
+          }
+      - name: Upload unsigned publish folder
+        id: upload-publish
+        uses: actions/upload-artifact@<PIN_SHA_ACTIONS_UPLOAD_ARTIFACT>
+        with:
+          name: pulseeye-publish-unsigned
+          path: publish/
+          retention-days: 1
+
+  sign-exe:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      # TODO(owner): artifact-configuration создаётся в SignPath под путь PulseEye.exe внутри
+      # артефакта pulseeye-publish-unsigned; имя переменной может отличаться.
+      - name: Sign PulseEye.exe via SignPath
+        id: sign-exe
+        uses: signpath/github-action-submit-signing-request@<PIN_SIGNPATH_ACTION_SHA>
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_EXE_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-exe
+      - name: Upload signed EXE
+        uses: actions/upload-artifact@<PIN_SHA_ACTIONS_UPLOAD_ARTIFACT>
+        with:
+          name: pulseeye-exe-signed
+          path: signed-exe/
+          retention-days: 1
+
+  package:
+    needs: [build, sign-exe]
+    runs-on: windows-latest
+    outputs:
+      artifact-id: ${{ steps.upload-package.outputs.artifact-id }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@<PIN_SHA_ACTIONS_CHECKOUT>
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Download unsigned publish folder
+        uses: actions/download-artifact@<PIN_SHA_ACTIONS_DOWNLOAD_ARTIFACT>
+        with:
+          name: pulseeye-publish-unsigned
+          path: publish
+      - name: Download signed EXE
+        uses: actions/download-artifact@<PIN_SHA_ACTIONS_DOWNLOAD_ARTIFACT>
+        with:
+          name: pulseeye-exe-signed
+          path: signed-exe
+      - name: Put signed EXE into publish folder
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -LiteralPath .\signed-exe -Recurse -Filter PulseEye.exe | Select-Object -First 1
+          if (-not $signed) { throw 'Signed PulseEye.exe not found in artifact' }
+          Copy-Item -LiteralPath $signed.FullName -Destination .\publish\PulseEye.exe -Force
+      - name: Build portable ZIP from signed publish folder
+        shell: pwsh
+        run: |
+          $version = "${{ needs.build.outputs.version }}"
+          $folder = "PulseEye-$version-win-x64"
+          $staging = Join-Path $PWD "dist\_staging\$folder"
+          $dist = Join-Path $PWD 'dist'
+          New-Item -ItemType Directory -Path $staging -Force | Out-Null
+          Copy-Item -Path '.\publish\*' -Destination $staging -Recurse -Force
+          $archive = Join-Path $dist "$folder.zip"
+          if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+          & "$env:SystemRoot\System32\tar.exe" -a -cf $archive -C (Join-Path $PWD 'dist\_staging') $folder
+          if ($LASTEXITCODE -ne 0) { throw "tar archive failed with exit code $LASTEXITCODE" }
+      - name: Build unsigned installer
+        shell: pwsh
+        run: |
+          $version = "${{ needs.build.outputs.version }}"
+          & ISCC.exe "/DMyAppVersion=$version" .\installer\PulseEye.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+      - name: Upload ZIP and unsigned installer
+        id: upload-package
+        uses: actions/upload-artifact@<PIN_SHA_ACTIONS_UPLOAD_ARTIFACT>
+        with:
+          name: pulseeye-package-unsigned
+          path: |
+            dist/PulseEye-*.zip
+            dist/PulseEye-Setup-*.exe
+          retention-days: 1
+
+  sign-setup:
+    needs: [build, package]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Sign installer via SignPath
+        id: sign-setup
+        uses: signpath/github-action-submit-signing-request@<PIN_SIGNPATH_ACTION_SHA>
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_CONFIGURATION_SLUG }}
+          # TODO(owner): SignPath может принимать только один файл на запрос; если установщик
+          # нельзя отделить от ZIP, сделайте для установщика отдельный upload-artifact.
+          github-artifact-id: ${{ needs.package.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+      - name: Upload signed installer
+        uses: actions/upload-artifact@<PIN_SHA_ACTIONS_UPLOAD_ARTIFACT>
+        with:
+          name: pulseeye-setup-signed
+          path: signed-setup/
+          retention-days: 1
+
+  release:
+    needs: [build, package, sign-setup]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@<PIN_SHA_ACTIONS_CHECKOUT>
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Download package artifacts
+        uses: actions/download-artifact@<PIN_SHA_ACTIONS_DOWNLOAD_ARTIFACT>
+        with:
+          name: pulseeye-package-unsigned
+          path: dist
+      - name: Download signed installer
+        uses: actions/download-artifact@<PIN_SHA_ACTIONS_DOWNLOAD_ARTIFACT>
+        with:
+          name: pulseeye-setup-signed
+          path: dist
+      - name: Replace installer with signed build and compute SHA256SUMS
+        shell: pwsh
+        run: |
+          $version = "${{ needs.build.outputs.version }}"
+          $setupName = "PulseEye-Setup-$version.exe"
+          $signed = Get-ChildItem -LiteralPath .\dist -Recurse -Filter $setupName | Select-Object -First 1
+          if (-not $signed) { throw "Signed installer $setupName not found" }
+          if ($signed.DirectoryName -ne (Join-Path $PWD 'dist')) { Copy-Item -LiteralPath $signed.FullName -Destination (Join-Path $PWD "dist\$setupName") -Force }
+          $zip = Join-Path $PWD "dist\PulseEye-$version-win-x64.zip"
+          $setup = Join-Path $PWD "dist\$setupName"
+          $sums = @(
+            "$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())  PulseEye-$version-win-x64.zip"
+            "$((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant())  $setupName"
+          )
+          $sums | Set-Content -LiteralPath (Join-Path $PWD 'dist\SHA256SUMS.txt') -Encoding ascii
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ needs.build.outputs.version }}"
+          gh release create "${{ inputs.tag }}" `
+            "dist/PulseEye-Setup-$version.exe" `
+            "dist/PulseEye-$version-win-x64.zip" `
+            "dist/SHA256SUMS.txt" `
+            --repo "${{ github.repository }}" `
+            --title "PulseEye $version" `
+            --notes-file RELEASE_NOTES.md `
+            --verify-tag
