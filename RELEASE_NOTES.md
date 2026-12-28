@@ -1,22 +1,22 @@
-# PulseEye 4.0.4 — установщик в фирменном стиле, PawnIO по согласию и надёжный выход
+# PulseEye 4.0.5 — безопасность кулеров и лимита ГП, надёжность профилей и диагностика
 
 *English summary is at the end of this file.*
 
-PulseEye 4.0.4 — небольшое обновление с обновлённым установщиком, явным согласием на установку драйвера PawnIO и исправлением гонки при выходе из программы.
+PulseEye 4.0.5 — обновление по итогам внешнего ревью 4.0.4: исправления в управлении вентиляторами и лимитом мощности видеокарты, профилях игр, журнале восстановления и диагностике.
 
 ## Что изменилось
 
-- **Установщик в фирменном стиле.** Штатный мастер Inno Setup переведён на тему `modern dynamic` с фирменными иллюстрациями PulseEye. В приветствии и в диалоге выбора режима установки поясняется выбор: установка для всех пользователей в `Program Files` требует прав администратора, и только в ней доступен повышенный помощник (температуры ЦП, платы и SSD, FPS, управление кулером и лимитом мощности ГП); режим «только для меня» работает без повышения прав, эти функции в нём недоступны.
-- **Драйвер PawnIO — только по вашему согласию.** Тихая автоматическая установка драйвера отключена. Установить его можно флажком «Устанавливать драйвер PawnIO для температур ЦП и платы» в настройках помощника и подтверждением: только тогда, после согласия и подтверждения UAC, помощник запустит вложенный официальный `Resources\PawnIO_setup.exe` (и только если драйвера ещё нет). Перед запуском проверяются SHA-256 установщика и подпись Authenticode с закреплённым отпечатком сертификата подписанта `namazso.eu`.
-- **Закрытие во время запуска.** При выходе программа дожидается фоновой инициализации датчиков (до 8 секунд), поэтому закрытие сразу после запуска больше не может привести к обращению к уже освобождённым датчикам.
-- **Документация веб-панели.** В `SECURITY.md` и README добавлено описание HttpOnly-cookie `pe_token`: после первого входа браузер переходит на адрес без PIN; `?token=` и `X-PulseEye-Token` остаются для скриптов и API.
+- **Вентиляторы и лимит мощности ГП.** В облегчённом режиме (Potato) тик теперь передаёт реальную температуру NVML в супервизор вентиляторов. Первая ручная команда кулера проверяет температуру и доступность NVML до записи и при отказе возвращает Auto (включая вход через профиль); обе команды NVML проверяют наличие пути возврата в Auto до записи. Облегчённый снимок сохраняет исходный лимит мощности ГП. Пропавшие каналы кулеров не считаются возвращёнными в Auto и повторяются после появления, а также после ошибки сканирования.
+- **Профили игр и журнал восстановления.** Ручные изменения из интерфейса сообщаются профилю только после успешной команды; неподтверждённый лимит ГП подтверждается следующим фактическим чтением. Сбой записи журнала останавливает смену схемы питания и лимита; ошибки очистки и восстановления журнала проверяются и логируются. После разрыва наблюдения профиль заново отсчитывает задержку входа.
+- **Диагностика и приватность.** PIN веб-панели больше не попадает в отпечаток настроек и журнал выхода; шаблон обращения просит только отредактированные строки журнала вместо файла целиком. Изолированные экземпляры (`PULSEEYE_DATA_DIR`) пишут диагностику в собственный каталог; `PRIVACY.md` и `PRIVACY.en.md` обновлены.
+- **Инфраструктура.** Метка Интернета снимается только с `PulseEye.exe`/`PulseEye.dll`; `global.json` фиксирует SDK 9.0.321, CI и релиз печатают версию SDK.
 
 ## Проверка
 
-- Функциональные тесты: **837 пройдено, 0 провалено**.
-- UpdaterTests в офлайн-режиме (версия 4.0.4) — пройдены.
+- Функциональные тесты: **888 пройдено, 0 провалено**.
+- UpdaterTests в офлайн-режиме (версия 4.0.5) — пройдены.
 - Release-сборка без ошибок и предупреждений, установщик Inno Setup собран.
-- Экраны установщика проверены вручную: приветствие, выбор режима установки, выбор папки, дополнительные задачи, готовность к установке.
+- CI на pull request прошёл полностью (сборка, UpdaterTests, FeatureTests, упаковка).
 
 ## Важно до установки
 
@@ -24,26 +24,26 @@ PulseEye 4.0.4 — небольшое обновление с обновлённ
 
 ## Файлы релиза
 
-- `PulseEye-Setup-4.0.4.exe` — установщик для Windows 10/11 x64 (рекомендуется; для повышенного помощника выберите установку для всех пользователей в `Program Files`).
-- `PulseEye-4.0.4-win-x64.zip` — портативная автономная сборка (распаковать всю папку; повышенный помощник датчиков в ней не запускается).
+- `PulseEye-Setup-4.0.5.exe` — установщик для Windows 10/11 x64 (рекомендуется; для повышенного помощника выберите установку для всех пользователей в `Program Files`).
+- `PulseEye-4.0.5-win-x64.zip` — портативная автономная сборка (распаковать всю папку; повышенный помощник датчиков в ней не запускается).
 - `SHA256SUMS.txt` — контрольные суммы обоих файлов.
 
-## English summary (4.0.4)
+## English summary (4.0.5)
 
-- **Branded installer.** The stock Inno Setup wizard now uses the `modern dynamic` theme with PulseEye artwork. The welcome page and the install-mode dialog explain the choice: an all-users installation in `Program Files` requires administrator rights and is the only one where the elevated helper (CPU, motherboard and SSD temperatures, FPS, fan and GPU power-limit control) is available; the "Just me" mode runs without elevation and those features are unavailable there.
-- **PawnIO driver only with your consent.** The silent automatic installation is disabled. Enable it with the "Install the PawnIO driver for CPU and motherboard temperatures" checkbox in the helper settings and confirm: only then, after your consent and the UAC confirmation, does the helper run the bundled official `Resources\PawnIO_setup.exe` (and only if the driver is missing yet). Before launch it verifies the installer's SHA-256 and its Authenticode signature against the pinned certificate thumbprint of the signer `namazso.eu`.
-- **Closing during startup.** On exit the app waits for background sensor initialization (up to 8 seconds), so closing right after launch can no longer touch already-disposed sensors.
-- **Web panel documentation.** `SECURITY.md` and the READMEs now describe the HttpOnly `pe_token` cookie: after the first login the browser is redirected to a URL without the PIN; `?token=` and `X-PulseEye-Token` remain for scripts and the API.
+- **Fans and GPU power limit.** Potato-mode ticks pass the real NVML temperature to the fan supervisor again. The first manual fan command validates temperature and NVML availability before writing and returns to Auto when refused (including profile entry); both NVML commands check the return-to-Auto path before writing. Potato snapshots keep the original GPU power limit. Missing fan channels are not treated as returned to Auto and are retried after reappearing and after a scan error.
+- **Game profiles and recovery journal.** Manual UI changes are reported to the profile only after a successful command, and an unconfirmed GPU limit is confirmed by the next actual reading. A failed journal write stops power-plan and limit changes; journal cleanup and restore errors are checked and logged. After an observation gap the profile restarts its entry delay.
+- **Diagnostics and privacy.** The web panel PIN no longer appears in the settings fingerprint or the exit log; the bug report template asks only for sanitized log lines instead of the whole file. Isolated instances (`PULSEEYE_DATA_DIR`) write diagnostics to their own directory; `PRIVACY.md` and `PRIVACY.en.md` updated.
+- **Infrastructure.** Zone.Identifier is removed only from `PulseEye.exe`/`PulseEye.dll`; `global.json` pins SDK 9.0.321 and CI and the release print the SDK version.
 
 ## Verification
 
-- Functional tests: **837 passed, 0 failed**.
-- UpdaterTests in offline mode (version 4.0.4) — passed.
+- Functional tests: **888 passed, 0 failed**.
+- UpdaterTests in offline mode (version 4.0.5) — passed.
 - Release build with no errors or warnings, Inno Setup installer built.
-- Installer pages checked manually: welcome, install mode, folder choice, additional tasks, ready to install.
+- CI on the pull request passed completely (build, UpdaterTests, FeatureTests, packaging).
 
 ## Release files
 
-- `PulseEye-Setup-4.0.4.exe` — installer for Windows 10/11 x64 (recommended; choose the all-users installation into `Program Files` for the elevated helper).
-- `PulseEye-4.0.4-win-x64.zip` — portable self-contained build (extract the whole folder; the elevated sensor helper does not run in it).
+- `PulseEye-Setup-4.0.5.exe` — installer for Windows 10/11 x64 (recommended; choose the all-users installation into `Program Files` for the elevated helper).
+- `PulseEye-4.0.5-win-x64.zip` — portable self-contained build (extract the whole folder; the elevated sensor helper does not run in it).
 - `SHA256SUMS.txt` — checksums of both files.
