@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
   Checks the winget and Scoop manifests in this repository against the project version
@@ -90,8 +90,9 @@ if (Test-Path -LiteralPath $scoopPath -PathType Leaf) {
     Check ($scoop.version -eq $Version) "Scoop version is $Version"
     Check ($arch.url -eq "$baseUrl/$zipName") "Scoop url points to the published ZIP on $Tag"
     Check ($arch.hash.ToLowerInvariant() -eq $sums[$zipName]) 'Scoop hash matches published SHA256SUMS.txt'
-    Check ($arch.extract_dir -eq "PulseEye-$Version-win-x64") 'Scoop extract_dir matches ZIP folder name'
-    Check ($scoop.checkver -eq 'github') 'Scoop checkver uses github'
+    $extractDir = if ($scoop.extract_dir) { $scoop.extract_dir } else { $arch.extract_dir }
+    Check ($extractDir -eq "PulseEye-$Version-win-x64") 'Scoop extract_dir matches ZIP folder name'
+    Check (($scoop.checkver -eq 'github') -or ($scoop.checkver.github -eq 'https://github.com/Volmemarus362/PulseEye')) 'Scoop checkver uses github'
 }
 
 if ($failures -gt 0) {
