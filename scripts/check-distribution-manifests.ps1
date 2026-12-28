@@ -9,7 +9,7 @@
   dist\SHA256SUMS.txt for this check.
 
   Download the checksum file from the release first:
-    Invoke-WebRequest https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.4/SHA256SUMS.txt -OutFile sums.txt
+    Invoke-WebRequest https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.5/SHA256SUMS.txt -OutFile sums.txt
   Then run:
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-distribution-manifests.ps1 -SumsPath .\sums.txt
 #>
