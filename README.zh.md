@@ -1,6 +1,6 @@
 # PulseEye
 
-> ⚠️ **[重要：风险、限制与数字签名](RISKS.md)** —— 安装前请先阅读。这是一个爱好者项目：传感器和驱动的读数可能有误，控制风扇会改变真实的散热状态。
+> ⚠️ **[重要：风险、限制与数字签名](RISKS.en.md)** —— 安装前请先阅读。这是一个爱好者项目：传感器和驱动的读数可能有误，控制风扇会改变真实的散热状态。
 
 [Русский](README.md) · [English](README.en.md) · [简体中文](README.zh.md)
 
@@ -8,9 +8,9 @@
 
 > **反作弊提示：** PulseEye 不向游戏注入 DLL。FPS 与帧时间来自 Windows ETW 事件（通过 Intel PresentMon 2.x），传感器通过已签名的 PawnIO 驱动读取，而不是 WinRing0。这可以降低冲突风险，但不能保证兼容：每个反作弊系统会自行决定屏蔽哪些驱动。随附 PawnIO 2.2.0；如果系统中已安装更旧的版本，PulseEye 不会自动升级，请手动更新。
 
-![PulseEye — 横向 Horizon 视图，显示 HID 鼠标电量](docs/screenshots/v315-widget-horizon.png)
+![PulseEye — 横向 Horizon 视图，显示 HID 鼠标电量](docs/screenshots/widget-horizon.png)
 
-各版本的详细变更见 [CHANGELOG.md](CHANGELOG.md)，当前版本的发布说明见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
+各版本的详细变更见 [CHANGELOG.en.md](CHANGELOG.en.md)，当前版本的发布说明见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
 
 ## 功能
 
@@ -51,32 +51,36 @@
 
 ## 截图
 
-![PulseEye 控制中心 — 系统概览](docs/screenshots/v2-overview.png)
+![PulseEye 控制中心 — 系统概览](docs/screenshots/overview.png)
 
 ![游戏会话 — 卡顿分析与会话 A/B 对比](docs/screenshots/sessions.png)
+
+![PulseEye 控制中心 —— 标签页切换](docs/screenshots/control-center-tabs.gif)
+
+![PulseEye 小部件实时视图](docs/screenshots/widget-live.gif)
 
 截图中的界面为俄语；PulseEye 支持 10 种界面语言。
 
 | 图表与历史 | 风扇 |
 |---|---|
-| ![图表](docs/screenshots/v2-charts.png) | ![风扇](docs/screenshots/v2-fans.png) |
+| ![图表](docs/screenshots/charts.png) | ![风扇](docs/screenshots/fans.png) |
 
 | HID 电量 | 快速设置 |
 |---|---|
-| ![电量](docs/screenshots/v2-batteries.png) | ![快速设置](docs/screenshots/v2-quick-settings.png) |
+| ![电量](docs/screenshots/batteries.png) | ![快速设置](docs/screenshots/quick-settings.png) |
 
 | 进程 | Web / 配置 |
 |---|---|
-| ![进程](docs/screenshots/v2-processes.png) | ![Web / 配置](docs/screenshots/v2-web-profiles.png) |
+| ![进程](docs/screenshots/processes.png) | ![Web / 配置](docs/screenshots/web-profiles.png) |
 
 带时钟的紧凑条：宽版 660×60，最小 400×40（不显示电量时最小 320×40）—— 品牌名最先隐藏，指标与时间保留：
 
-![紧凑条 660×60](docs/screenshots/v2-compact-wide.png)
-![紧凑条 400×40](docs/screenshots/v2-compact-narrow.png)
+![紧凑条 660×60](docs/screenshots/compact-wide.png)
+![紧凑条 400×40](docs/screenshots/compact-narrow.png)
 
 | 横向 Horizon | 纵向 Graphite |
 |---|---|
-| ![Horizon](docs/screenshots/widget-horizontal-horizon.png) | ![Graphite](docs/screenshots/widget-vertical-graphite.png) |
+| ![Horizon](docs/screenshots/widget-horizontal.png) | ![Graphite](docs/screenshots/widget-vertical.png) |
 
 | 紧凑条 | 设置 |
 |---|---|
@@ -107,7 +111,7 @@ Get-FileHash .\PulseEye-4.0.3-win-x64.zip -Algorithm SHA256
 - 安装程序没有付费数字签名，SmartScreen 可能显示「未知发布者」警告。便携压缩包可在解压前移除网络标记：**压缩包属性 → 解除锁定 → 确定**，或执行 `Unblock-File .\PulseEye-<version>-win-x64.zip`。
 - 若警告已在启动时出现：**更多信息 → 仍要运行**（或在「Windows 安全」窗口中允许运行）。首次允许运行后，PulseEye 会移除自身 EXE/DLL 上的网络标记，之后不再对它们提示。
 
-只有使用代码签名（Authenticode）并积累 Microsoft 信誉，才能彻底消除新用户的首次警告；参见 [SECURITY.md](SECURITY.md) 与 [CODE_SIGNING.md](CODE_SIGNING.md)。
+只有使用代码签名（Authenticode）并积累 Microsoft 信誉，才能彻底消除新用户的首次警告；参见 [SECURITY.en.md](SECURITY.en.md) 与 [CODE_SIGNING.en.md](CODE_SIGNING.en.md)。
 
 ### 传感器助手
 
@@ -162,7 +166,7 @@ Get-FileHash .\PulseEye-4.0.3-win-x64.zip -Algorithm SHA256
 保存内容：窗口位置与尺寸、格式、各格式的设计、紧凑条尺寸、指标顺序与可见性、所选磁盘、语言、透明度、刷新率、始终置顶、鼠标穿透、舌片状态与坐标、自启动、时钟显示、全局快捷键、托盘图标模式、历史长度、进程行数、风扇模式与阈值、Web 面板与 PIN、游戏配置、通知阈值、风扇曲线、Ping、任务栏迷你条设置，以及取消跟踪的游戏列表。旧版本的设置会自动读取，缺少的字段使用安全的默认值。游戏会话报告保存在同一数据目录的 `session-reports.json`。
 
 - **自启动：** 主要方式是在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 中写入带 `--autostart` 参数的 `PulseEye` 值；若策略禁止写入注册表，则改为创建「启动」文件夹中的快捷方式。结果会被验证并显示在设置中，诊断信息写入 `%LOCALAPPDATA%\PulseEye\autostart.log`。
-- **桌面快捷方式：** 设置中行为区域底部的「创建桌面快捷方式」按钮或托盘菜单项。创建带程序图标的 `PulseEye.lnk`，不会修改设置。详见 [PRIVACY.md](PRIVACY.md)。
+- **桌面快捷方式：** 设置中行为区域底部的「创建桌面快捷方式」按钮或托盘菜单项。创建带程序图标的 `PulseEye.lnk`，不会修改设置。详见 [PRIVACY.en.md](PRIVACY.en.md)。
 
 ## 从源码构建
 
@@ -190,21 +194,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps
 
 脚本会把自包含的 `win-x64` 版本发布到 `publish/`，在 `dist/` 生成便携压缩包 `PulseEye-<version>-win-x64.zip` 和安装程序 `PulseEye-Setup-<version>.exe`，并生成 `dist/SHA256SUMS.txt`。`publish/`、`dist/`、`bin/`、`obj/`、`.uitest/` 不提交到 Git。
 
-第三方组件：.NET、[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)、[PresentMon](https://github.com/GameTechDev/PresentMon)、[PawnIO](https://github.com/namazso/PawnIO)。完整许可证清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)；PresentMon 与 PawnIO 的许可证文本随附于 `Resources` 目录。
+第三方组件：.NET、[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)、[PresentMon](https://github.com/GameTechDev/PresentMon)、[PawnIO](https://github.com/namazso/PawnIO)。完整许可证清单见 [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md)；PresentMon 与 PawnIO 的许可证文本随附于 `Resources` 目录。
 
 ## 文档
 
-- [CHANGELOG.md](CHANGELOG.md) —— 版本历史。
+- [CHANGELOG.en.md](CHANGELOG.en.md) —— 版本历史。
 - [RELEASE_NOTES.md](RELEASE_NOTES.md) —— 当前 GitHub Release 的说明文本。
 - [docs/RELEASE_NOTES_TEMPLATE.md](docs/RELEASE_NOTES_TEMPLATE.md) —— 带英文摘要的发布说明模板。
 - [scripts/check-distribution-manifests.ps1](scripts/check-distribution-manifests.ps1) —— 按已发布的 `SHA256SUMS.txt` 校验 `winget` 与 `Scoop` 清单。
 - [CONTRIBUTING.md](CONTRIBUTING.md) —— 构建、测试、代码风格与 PR 规则。
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) —— 行为准则。
-- [SECURITY.md](SECURITY.md) —— 安全模型与漏洞报告。
-- [PRIVACY.md](PRIVACY.md) —— 程序在本地读取和保存的内容。
-- [RISKS.md](RISKS.md) —— 风险与限制。
-- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) —— 第三方组件与许可证。
-- [CODE_SIGNING.md](CODE_SIGNING.md) 与 [docs/SIGNING_AND_DISTRIBUTION.md](docs/SIGNING_AND_DISTRIBUTION.md) —— 代码签名、`winget` 与 `Scoop`。
+- [SECURITY.en.md](SECURITY.en.md) —— 安全模型与漏洞报告。
+- [PRIVACY.en.md](PRIVACY.en.md) —— 程序在本地读取和保存的内容。
+- [RISKS.en.md](RISKS.en.md) —— 风险与限制。
+- [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md) —— 第三方组件与许可证。
+- [CODE_SIGNING.en.md](CODE_SIGNING.en.md) 与 [docs/SIGNING_AND_DISTRIBUTION.en.md](docs/SIGNING_AND_DISTRIBUTION.en.md) —— 代码签名、`winget` 与 `Scoop`。
+- [docs/audits/2026-12-28-audit.md](docs/audits/2026-12-28-audit.md) —— 独立审计与修复状态。
+
+英文文档即上述 `.en.md` 文件；俄文原件位于同一目录。
 
 ## 贡献者
 

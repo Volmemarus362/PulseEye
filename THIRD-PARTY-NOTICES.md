@@ -1,5 +1,7 @@
 # Сторонние компоненты PulseEye
 
+**English version:** [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md)
+
 PulseEye — самостоятельная программа PulseEye; перечисленные ниже проекты используются как отдельные компоненты и не заявляют об одобрении PulseEye.
 
 | Компонент | Назначение | Лицензия / источник |

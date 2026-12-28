@@ -1,5 +1,7 @@
 # Подпись релизов PulseEye
 
+**English version:** [CODE_SIGNING.en.md](CODE_SIGNING.en.md)
+
 ## Что можно сделать бесплатно и законно
 
 1. **SignPath Foundation** — бесплатная Authenticode-подпись открытого ПО через ключи SignPath Foundation. Требования: публичный open-source репозиторий с подходящей лицензией, понятная политика безопасности, подтверждённые участники и MFA владельца. Нужно самостоятельно зарегистрироваться на https://signpath.org/ , отправить проект на рассмотрение и установить GitHub App. Сертификат будет выдан на имя SignPath Foundation, а не на PulseEye. Это лучший бесплатный путь для portable EXE/ZIP и установщика.
