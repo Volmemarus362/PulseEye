@@ -1,102 +1,214 @@
 # PulseEye
 
+> ⚠️ **[重要：风险、限制与数字签名](RISKS.md)** —— 安装前请先阅读。这是一个爱好者项目：传感器和驱动的读数可能有误，控制风扇会改变真实的散热状态。
+
 [Русский](README.md) · [English](README.en.md) · [简体中文](README.zh.md)
 
-**本地 Windows 系统监控小部件与统一控制中心。** PulseEye 不向游戏注入 DLL，可置顶显示、支持多显示器；读取 NVIDIA/AMD/Intel 显卡、处理器、内存、磁盘、PresentMon 帧率与帧时间、无线 HID 设备电量，并提供显卡风扇控制、多种主题、游戏配置及可选的历史记录与报告。
+**面向 Windows 的系统监控、无需向游戏注入 DLL 的游戏叠加层、Web SensorPanel 与统一控制中心。** 桌面上的精美小部件、任务栏迷你条，或通过二维码在手机屏幕上查看：NVIDIA + AMD + Intel 显卡、处理器、内存、磁盘、网络/Ping、PresentMon 2.x（FPS、1%/0.1% low、帧时间、GPU/CPU 瓶颈）、自动卡顿分析、两局会话 A/B 对比、无线外设电量（Attack Shark X11/X6 通过 2.4 GHz 接收器的 HID 报告、Logitech、Razer、SteelSeries、Corsair、DualSense、Xbox、蓝牙）、可视化风扇曲线、GPU 功耗限制以及按游戏自动切换的配置。全部在本地运行，无广告、无遥测。
 
-> **反作弊提示：** PulseEye 不注入游戏进程。FPS/帧时间来自 Windows ETW 和 Intel PresentMon，硬件访问通过 LibreHardwareMonitor/PawnIO。这样可降低冲突风险，但不能保证所有反作弊系统都兼容；是否允许相关驱动由各游戏厂商决定。
+> **反作弊提示：** PulseEye 不向游戏注入 DLL。FPS 与帧时间来自 Windows ETW 事件（通过 Intel PresentMon 2.x），传感器通过已签名的 PawnIO 驱动读取，而不是 WinRing0。这可以降低冲突风险，但不能保证兼容：每个反作弊系统会自行决定屏蔽哪些驱动。随附 PawnIO 2.2.0；如果系统中已安装更旧的版本，PulseEye 不会自动升级，请手动更新。
 
-### PulseEye 4.0.3 新功能
+![PulseEye — 横向 Horizon 视图，显示 HID 鼠标电量](docs/screenshots/v315-widget-horizon.png)
 
-- **设置配置文件读取失败时不再被覆盖。** 启动时若无法读取 `settings.json`，在重启前会暂停自动保存；控制中心会显示警告及 `settings.json.bad-<时间戳>` 备份的路径，只有手动点击“保存并保留备份”按钮才会覆盖，且覆盖前会先备份旧文件。
-- **电源计划恢复更可靠。** 只有确认恢复成功后才会删除保存的上一个电源计划；恢复失败会在下次启动时重试，手动更改计划则会取消待恢复记录。
-- **提权助手只能从受保护的安装运行。** 通过 UAC 或计划任务启动助手，以及运行 `PresentMon.exe` 和 `PawnIO_setup.exe`，仅允许来自管理员拥有的 `Program Files` / `ProgramData`（会检查路径、目录及其中的 `.exe/.dll/.json/.config`）。仅当前用户安装和便携版不进行提权：CPU/主板传感器、FPS、风扇和功耗限制不可用，并提示为所有用户安装到 `Program Files`。NVML 库仅从 `System32`/`DriverStore` 加载。
-- **加固的助手通信通道。** 禁用网络访问，客户端与服务端互相验证，风扇和功耗限制命令必须携带本次会话的密钥。
-- **验证：** 823/823 项功能测试通过、4.0.3 离线 UpdaterTests、Release 构建和 Inno Setup 安装包；并实测了从 `Program Files` 启动提权助手以及对用户目录副本的拒绝。
+各版本的详细变更见 [CHANGELOG.md](CHANGELOG.md)，当前版本的发布说明见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
 
-### PulseEye 4.0.2 新功能
+## 功能
 
-- **Windows 重启后设置不再被重置。** 注销或关机时，会话结束事件会发送到所有进程，包括后台传感器助手（`PulseEye.exe --helper`），而助手不加载用户配置，退出时会把出厂默认设置（Graphite 主题、关闭迷你条和 ping）写回用户的设置文件，有时还会覆盖主程序刚保存好的配置。现在服务进程退出时不再保存设置，只有主实例写入配置。如果 4.0.0/4.0.1 已经重置过你的设置，更新不会自动恢复，但之后不会再被重置。
-- **验证：** 776/776 项功能测试通过、4.0.2 离线 UpdaterTests、Release 构建和 Inno Setup 安装包；会话结束场景已在真实 Windows 重启中验证。
+- **16 项指标：** 显卡负载与温度、GPU Hot Spot、显存、显卡功耗、处理器负载、处理器温度、各核心负载、内存、内存速度、当前游戏 FPS、SSD 温度与活动、主板温度、网络速率、Ping 与丢包。可按需开启或隐藏；指标顺序会按硬件自动分组，组内可用箭头排序。
+- **纵向卡片与横向模拟仪表盘。** 两种格式各有专属设计：纵向为 Graphite、Obsidian、Neon、Paper、Midnight 与 Ember；横向为 Horizon、Obsidian、Ember、Graphite、Neon 与 Midnight。
+- **真正的自适应布局。** 小部件会按照实际窗口尺寸重新排布：列、仪表与网格填满可用空间，而不是在空白中央显示缩小后的画面。可拖动任意边、角或右下角的握柄。
+- **紧凑条。** 窗口变窄时仍保留 FPS、处理器与显卡负载及温度、HID 电量和时钟；空间不足时优先收起多余的 HID 设备、图标和文字，核心指标不会消失。宽度为 400–660 DIP（不显示电量时最小 320），高度为 40–60 DIP。电量按钮可开关 HID 电量显示。缺少温度传感器时显示破折号而不是「0°」。
+- **Windows 任务栏迷你条。** 四种样式：Aurora（渐变）、「经典」（图标与数字）、「单色」（单色）、「带曲线」（处理器/显卡迷你图表）。处理器、显卡、内存、网络、Ping、FPS 可分别开关。迷你条会避开 Windows 11 居中的应用按钮组，空间不足时降低高度而不是遮挡应用按钮。设置位置：「控制中心 → Web / 配置 → 任务栏、网络与免 UAC 启动」。
+- **隐藏舌片** 40×26 DIP，可完全折叠小部件，并可沿任意已连接显示器的上边缘拖动。
+- **始终置顶与鼠标穿透。** 小部件保持可见且不拦截鼠标；按 `Ctrl+Alt+L` 退出穿透模式。
+- **背景透明度、刷新率 250 ms / 500 ms / 1 s / 2 s、缩放 60–200%**，支持选择磁盘以及 10 种界面语言。
+- **设置立即生效并自动保存。** 可靠的 Windows 登录自启动，可从设置或托盘菜单创建桌面快捷方式。
+- **「土豆模式」：** 小部件标题栏按钮和「快速设置」开关。只保留 FPS 与处理器/显卡负载和温度，并停止对内存、磁盘、网络和进程的轮询；关闭后恢复原有指标配置。
+- **游戏会话、FPS 与 Stutter Autopsy 卡顿分析。** PresentMon 2.x 通过 ETW 提供 FPS、1% / 0.1% low、帧时间与 GPU Busy，并给出「受限于处理器还是显卡」的实时结论。会话中只记录游戏：工具、浏览器和启动器不会生成记录。每局结束后 PulseEye 会分析卡顿原因（显存不足、降频、Chrome/Defender 等后台进程），支持两局「前后」对比，并导出 Markdown 或 JSON 报告。最近 20 份报告保存在本地。不需要跟踪的游戏或程序可在「会话」页取消跟踪。
+- **无需 G HUB / Synapse / iCUE 的无线外设电量：** **Logitech HID++ 2.0**（Unifying、Logi Bolt、Lightspeed）、**Razer**（30 多款型号）、**SteelSeries**、**Corsair**、**Sony DualSense / DualShock 4**、**Xbox（XInput）**、蓝牙，以及 **Attack Shark X11/X6**（2.4 GHz 接收器 `1D57:FA60` 与有线模式 `1D57:FA55`）。PulseEye 不会修改设备设置。
+- **风扇、功耗限制与按游戏配置。** NVIDIA 风扇曲线可用鼠标编辑，温度来源可选（`GPU`、`Hotspot`、`CPU`、`Max(CPU, GPU)`），模式包括「自动」「静音」「游戏」「最大」「手动 %」；过热、NVML 出错或程序退出时会把控制权还给固件。显卡功耗限制一键切换（65% / 80% / 100% / 110%）。修改需要管理员权限，因此由助手执行命令。LibreHardwareMonitor 支持的 USB 控制器（如 NZXT Grid 和 Kraken）会通过助手显示；不支持 Corsair 控制器。按游戏配置可以把小部件折叠、开启鼠标穿透、切换风扇模式和 NVIDIA 功耗限制、选择 Windows 电源计划，并在退出后恢复原值。
+- **通过二维码访问的 Web SensorPanel 与透明 OBS Browser Source（默认关闭）：** 本地 HTTP + WebSocket 服务器，供旧手机、平板、机箱内小屏、OBS（`/obs`）、脚本（`/api/snapshot`）和实时数据（`/ws`）使用。最初仅本机可访问：`127.0.0.1:9845`。Wi-Fi/LAN 访问需单独开启并要求 PIN：PIN 已包含在二维码中，也可在页面输入，或通过 `?token=PIN` 以及 `X-PulseEye-Token` 请求头传入。连接不加密，请仅在可信网络中开启局域网访问。
+- **通知**会提示外设电量低、显卡/处理器/SSD 过热以及显卡风扇在负载下停转，可选择声音提示。全部在「控制中心 → Web / 配置」中设置。
+- **10 种界面语言：** Русский、English、简体中文、Español、Português、Deutsch、Français、日本語、한국어、Türkçe —— 在「设置」或控制中心标题栏即时切换。
+- **免 UAC 启动助手（可选）：** 在「控制中心 → Web / 配置」中启用 Windows 计划任务。只有为所有用户安装（即位于 `Program Files`）时才可用 —— 安装程序会提供该选项。当前用户安装和便携版有意不提供该功能：位于用户可写目录中的文件可能被替换后以提升的权限运行。
 
-### PulseEye 4.0.1 新功能
+> 控制风扇会改变真实转速。请勿关闭自动回退，也不要同时运行 MSI Afterburner/FanControl 对同一风扇进行手动控制。
 
-- **更新检查不再受 GitHub 请求限制影响。** “检查更新”仍会先请求 GitHub Releases API；如果 GitHub 返回请求过多或暂时不可用，程序会自动读取仓库的 `releases.atom` 发布订阅源（普通网页请求，不消耗 API 配额），并显示同一新版本、安装包和 `SHA256SUMS.txt`。无需令牌或登录。
-- **验证：** 776/776 项功能测试通过、4.0.1 离线 UpdaterTests，以及新增的 Atom 订阅源解析检查（包括防止外部链接）、Release 构建和 Inno Setup 安装包。
+## PulseEye 控制中心
 
-### PulseEye 4.0.0 新功能
+可从设置、托盘菜单或再次运行 `PulseEye.exe` 打开控制中心。顶部导航采用统一的深色风格，所有页面均在本地运行。
 
-- **视觉改进。** 新的矢量标志（蓝色圆角方块、白色眼睛、琥珀色心电波）用于各主题标题栏、紧凑条和任务栏迷你条；程序、安装包、托盘和快捷方式图标全部更新。标志配色会随主题（Obsidian、Ember、Paper 等）调整。
-- **标题栏与紧凑条。** 标题下的副标题不再与时钟和 HID 电量行重叠，窗口较窄时会逐步缩短为设计名称与快捷键提示。紧凑条新增电量按钮：关闭 HID 电量显示时可缩窄到 320 DIP，开启时最小为 400 DIP。
-- **任务栏迷你条**会考虑 Windows 11 居中的应用按钮组，空间不足时降低高度，而不是覆盖应用按钮。
-- **问题修复。** Windows 启动后按最后一次保存的时间戳（`SavedAtUtc`）选择设置配置并固定到 `%APPDATA%\PulseEye`；自启动不会在重启后丢失（见 3.1.7）。首次启动会自动接管旧版本的数据。
-- **验证：** 642/642 项功能测试通过（仅在无 HKCU\Run 访问权限的沙盒中跳过旧启动项删除检查）、4.0.0 离线 UpdaterTests、Release 构建和 Inno Setup 安装包。
-### PulseEye 3.1.7 新功能
+- **系统概览。** 显卡负载与温度、显存、功耗、核心频率、风扇转速与 PWM、驱动、降频迹象以及 slowdown/shutdown 阈值。**NVML 会自动重连：** 重装驱动后无需重启，PulseEye 会发现设备消失、释放旧的 NVML 会话，并按 1→2→4→8→16→30 秒的间隔重试初始化。成功后指标与显卡名称会自动恢复，无需手动重启。
+- **图表与历史。** 最多 720 分钟的内存历史（默认 30，可在快速设置中修改），时间窗口 1 分钟至 2 小时，可选择曲线（处理器、显卡、内存、FPS 等）并导出原始 CSV。历史记录不写入磁盘，退出时清空。
+- **进程列表。** 最多 20 个进程（可设置），可按处理器、内存或显卡负载排序，实时刷新。PulseEye 只读取进程指标，不会结束进程。
+- **游戏会话。** 根据当前 FPS 应用自动识别游戏：时长、平均与最低 FPS、1% low、最差帧、显卡最高温度、降频事件和卡顿分析。报告可导出为 Markdown 或 JSON；最近 20 份保存在本地 `session-reports.json`。
+- **风扇。** 页面显示可用风扇、PWM 范围、当前转速和驱动策略、曲线与模式。**模式和曲线通过 NVML 作用于 NVIDIA 显卡风扇。主板、处理器和控制器风扇只有在 LibreHardwareMonitor 找到对应控制接口时才可修改；在按下「应用」之前，PulseEye 不会改动它们。** 控制风扇会改变真实转速 —— 请勿关闭自动回退。
+- **HID 电量。** 支持鼠标、键盘、耳机与手柄的剩余电量、设备类型和状态（电池供电、充电中、已充满）；后台 HID 页面不会阻塞设备。
+- **Web / 配置。** Web 面板、PIN、端口、局域网访问、二维码、游戏配置、通知、任务栏迷你条以及免 UAC 启动助手。
+- **快速与完整设置。** 指标顺序与可见性、语言、格式与设计、主题、缩放、透明度、快捷键、托盘、刷新率和通知阈值。
 
-- **重启 Windows 后自动启动不再丢失。** 当程序由 Windows 以 `--autostart` 启动，或设置文件尚不存在时，自动启动状态会从系统读取并保存，而不再被当作“已关闭”并删除 `HKCU\...\Run` 项；只有用户明确关闭（已存在的设置文件中 `AutoStart=false` 且手动启动）时才会删除该记录。`settings.json` 损坏或无法读取时不会改动自动启动项。如果 3.1.6 已经删除了你的自动启动项，安装 3.1.7 后在设置中重新勾选一次即可。
-- **设置保存回加载时的配置目录。** `SettingsService.Save` 先写入已加载配置所在的目录（`%APPDATA%\PulseEye`、`%LOCALAPPDATA%\PulseEye`、便携 `data` 或 `PULSEEYE_DATA_DIR`），再尝试其他候选目录，安装版与便携版配置不再分散。
-- **验证：** 632/632 项功能测试通过，新增自动启动逻辑及两个配置目录间加载/保存的检查；在隔离配置中复现自动启动场景；Release 构建、UpdaterTests（版本 3.1.7）和 Inno Setup 安装包。
+> 处理器、主板和 SSD 温度、GPU Hot Spot 与 FPS 需要正在运行的传感器助手（UAC）。没有助手时，概览会显示「不可用」或「需要助手」，其余功能照常工作。
 
-### PulseEye 3.1.6 新功能
+## 截图
 
-- **游戏会话只记录游戏。** 会话过滤器检查可执行文件名和路径：AmneziaVPN、Argus、HWiNFO、浏览器、即时通讯软件、启动器、VPN 客户端和系统工具即使从名为 Games 的文件夹启动，也不会再生成记录；旧的噪声报告会从列表中隐藏。
-- **小部件紧凑条恢复原样，核心指标不再消失。** 窗口收窄时仍保留 FPS、处理器和显卡负载与温度、HID 电量和时钟；空间不足时先隐藏多余的 HID 设备、图标/文字并缩小比例，而不是隐藏核心指标。Studio 主题的紧凑条最小宽度为 480 DIP。缺少温度传感器时显示破折号而不是 0°。
-- **时钟和 HID 电量显示在两种小部件视图的标题栏中。** 展开视图新增第二行标题栏，显示 HID 电量和时钟；紧凑条保留时钟和电量。两者都可以在设置中关闭；标题栏高度已计入窗口尺寸计算。
-- **PID 移到进程表最后一列。** 顺序为：进程 → 处理器 → 内存 → 显卡 → 显存 → PID；按处理器/内存/显卡排序保持不变。
-- **任务栏迷你条四种样式：** Aurora（玻璃渐变、双行指标）、「经典」（带分隔符的彩色单行）、「单色」（严格单色）、「带曲线」（数字旁的处理器/显卡迷你图表）。
-- **任务栏迷你条指标开关：** 处理器、显卡、内存、网络、Ping、FPS——可任意关闭，甚至全部关闭。默认开启处理器、显卡、内存、网络、FPS。设置位于「Web / 配置」→「任务栏、网络与免 UAC 启动」中任务栏迷你条开关旁边，修改立即生效。
-- **停止跟踪游戏或程序。** 在「会话」页点击「停止跟踪…」按钮打开已记录游戏和已忽略程序的列表。勾选某个游戏会从历史记录和磁盘中删除其报告、结束当前会话并不再记录新会话；取消勾选即可恢复跟踪。标题下方会显示「未跟踪：…」。
-- **展开标题栏中的标志更大且垂直居中**——常规缩放下最大 46 px，因为时钟和电量移到了单独一行。跟踪对话框使用深色标题栏。
-- **验证：** 627/627 项功能测试通过，包括 28 项会话过滤检查、12 项停止跟踪检查、紧凑条渲染（12 主题 × 宽度 480–660，确认 FPS、处理器/显卡负载和温度始终存在）以及 240 次任务栏迷你条渲染（4 语言 × 4 样式 × 5 指标组合 × 3 高度）；Release 构建、UpdaterTests 以及隔离配置实测。
+![PulseEye 控制中心 — 系统概览](docs/screenshots/v2-overview.png)
 
-### PulseEye 3.1.5 新功能
+![游戏会话 — 卡顿分析与会话 A/B 对比](docs/screenshots/sessions.png)
 
-- **风扇曲线与所选模式一致：** 静音和游戏模式显示并实际使用同一条曲线；最大为 100% 直线；手动为滑块百分比的水平线并随滑块实时更新。仅“自定义曲线”可用鼠标编辑，其余预设和自动模式为只读预览，点击图表不会改动已保存的控制点。
-- **“恢复自动”会真正重置曲线：** 恢复初始五点模板（35 °C → 25%，50 °C → 42%，65 °C → 64%，75 °C → 84%，83 °C → 100%）并保存重置结果，重启后旧的自定义曲线不会恢复。
-- **紧凑条保留 HID 电量和全部三个按钮：** 宽度不足时先隐藏附加温度，再平滑缩放；优先显示鼠标电量，键盘、耳机和手柄在空间允许时轮换显示。展开视图箭头向上表示收起，紧凑条箭头向下表示展开；两种模式下都能打开控制中心。
-- **验证：** 559/559 项功能测试通过，并检查了 340–660 × 40–60 DIP 的紧凑条渲染、折叠/展开、控制中心和隐藏/恢复流程。
-### PulseEye 3.1.2 新功能
+截图中的界面为俄语；PulseEye 支持 10 种界面语言。
 
-- **Attack Shark X11 / X6 电量：** 新增只读后台 HID 监听，支持 2.4 GHz 接收器（`1D57:FA60`）和 USB 有线模式（`1D57:FA55`）。解析鼠标原生五字节电量事件，区分放电、充电中、已充满；鼠标休眠时保留最后一次有效读数，不会向设备写入厂商命令。
-- **紧凑条中的控制中心按钮：** 四宫格按钮现在也显示在紧凑标题栏中，在 340×40 DIP 的最小尺寸下仍能同时显示 FPS、GPU、CPU 和 HID 电量。
-- **3.1.1 重点回顾：** 修复小组件标题重叠与统一品牌名、Aurora 统一设置界面、土豆模式、游戏会话过滤，以及手机面板的局域网防火墙规则。
+| 图表与历史 | 风扇 |
+|---|---|
+| ![图表](docs/screenshots/v2-charts.png) | ![风扇](docs/screenshots/v2-fans.png) |
 
-## PulseEye 3.1 功能
+| HID 电量 | 快速设置 |
+|---|---|
+| ![电量](docs/screenshots/v2-batteries.png) | ![快速设置](docs/screenshots/v2-quick-settings.png) |
 
-- **“土豆模式”**：在“快速设置”中一键切换的轻量配置，保留游戏帧率、处理器和显卡的负载与温度，停止轮询内存、磁盘、网络和进程；关闭后自动恢复原有指标配置。
-- **展开模式标题栏中的控制中心按钮**：一键打开控制中心，紧凑模式保持不变。
-- **完全自绘的控制中心窗口**：使用自己的可拖动标题栏、最小化、最大化和关闭按钮，取代 Windows 默认窗口边框。
-- **一体化原生控制中心**：概览、图表与历史、进程、游戏会话与报告、显卡/硬件风扇及自动安全回落、HID 电量、Web 面板与配置、完整设置都在一个窗口内。
-- **10 种界面语言**、6 种纵向主题和 6 种横向主题；窗口尺寸变化时自适应布局；支持多设备 HID 电量图标和驱动支持时的 GPU Hotspot 温度。
-- **默认注重隐私**：历史、Ping、通知、Web 服务和游戏配置均需手动开启并在本地运行；无广告、无遥测。
+| 进程 | Web / 配置 |
+|---|---|
+| ![进程](docs/screenshots/v2-processes.png) | ![Web / 配置](docs/screenshots/v2-web-profiles.png) |
 
-## 系统要求与快速开始
+带时钟的紧凑条：宽版 660×60，最小 400×40（不显示电量时最小 320×40）—— 品牌名最先隐藏，指标与时间保留：
 
-- Windows 10/11 x64。从 [Releases](https://github.com/Volmemarus362/PulseEye/releases) 下载 `PulseEye-Setup-<version>.exe` 或 `PulseEye-<version>-win-x64.zip`，并对照 `SHA256SUMS.txt` 校验 SHA-256。
-- 便携版：完整解压压缩包后运行 `PulseEye.exe`。项目没有 Authenticode 商业签名，Windows SmartScreen 可能提示风险；请先核对校验和与源码再选择允许运行。
-- 处理器/主板/SSD 温度及 FPS 需要传感器助手，按提示启动即可。基础的 CPU 占用、内存、显卡占用和普通磁盘活动无需管理员权限。
+![紧凑条 660×60](docs/screenshots/v2-compact-wide.png)
+![紧凑条 400×40](docs/screenshots/v2-compact-narrow.png)
+
+| 横向 Horizon | 纵向 Graphite |
+|---|---|
+| ![Horizon](docs/screenshots/widget-horizontal-horizon.png) | ![Graphite](docs/screenshots/widget-vertical-graphite.png) |
+
+| 紧凑条 | 设置 |
+|---|---|
+| ![紧凑条](docs/screenshots/widget-compact.png) | ![设置](docs/screenshots/settings.png) |
+
+## 下载与运行
+
+推荐使用安装程序：
+
+1. 从仓库的 **Releases** 页面下载 `PulseEye-Setup-<version>.exe`（见 [最新版本](https://github.com/Volmemarus362/PulseEye/releases/latest)）。
+2. 用同一版本的 `SHA256SUMS.txt` 校验文件的 SHA-256（文件中包含两行：安装程序与便携压缩包）。
+3. 运行安装程序并选择安装范围。「仅为我安装」安装到 `%LOCALAPPDATA%\Programs\PulseEye`，无需管理员权限；「为所有用户安装」安装到 `Program Files`，会弹出 UAC，且只有该方式支持免 UAC 启动助手。桌面快捷方式和自启动为可选项。
+4. 可通过「设置 → 应用」或开始菜单中的「卸载 PulseEye」快捷方式卸载。`%APPDATA%\PulseEye` 中的用户设置不会被删除。
+
+便携版：下载 `PulseEye-<version>-win-x64.zip`，核对哈希后**完整解压整个目录**（例如 `C:\Apps\PulseEye`）。无需安装：这是面向 64 位 Windows 10/11 的自包含构建，内置 .NET 和所需组件。手动更新时先关闭程序再替换文件：设置与会话报告单独保存在 `%APPDATA%\PulseEye`。
+
+```powershell
+# 以 4.0.3 为例 —— 请替换为实际下载的版本
+Get-FileHash .\PulseEye-Setup-4.0.3.exe -Algorithm SHA256
+Get-FileHash .\PulseEye-4.0.3-win-x64.zip -Algorithm SHA256
+```
+
+### 首次启动与 Windows 警告
+
+当前构建**没有代码签名**，因此 Windows SmartScreen 可能在首次运行下载的 EXE 时发出一次警告。该警告针对缺少数字签名，并不代表检测到恶意软件。
+
+- 请确认文件来自官方 Releases 页面，且 SHA-256 与 `SHA256SUMS.txt` 一致。
+- 安装程序没有付费数字签名，SmartScreen 可能显示「未知发布者」警告。便携压缩包可在解压前移除网络标记：**压缩包属性 → 解除锁定 → 确定**，或执行 `Unblock-File .\PulseEye-<version>-win-x64.zip`。
+- 若警告已在启动时出现：**更多信息 → 仍要运行**（或在「Windows 安全」窗口中允许运行）。首次允许运行后，PulseEye 会移除自身 EXE/DLL 上的网络标记，之后不再对它们提示。
+
+只有使用代码签名（Authenticode）并积累 Microsoft 信誉，才能彻底消除新用户的首次警告；参见 [SECURITY.md](SECURITY.md) 与 [CODE_SIGNING.md](CODE_SIGNING.md)。
+
+### 传感器助手
+
+处理器负载、各核心图表、内存、磁盘信息、SSD 活动以及 NVIDIA 指标（含功耗）无需管理员权限。处理器、主板和磁盘温度、GPU Hot Spot、FPS 以及完整的 AMD/Intel 指标需要助手。
+
+在「为所有用户安装」（位于 `Program Files`）的情况下，开启需要助手的传感器后启动 PulseEye 时，Windows 会显示 UAC —— 请点击**「是」**。助手以同一个 `PulseEye.exe --helper` 运行，不安装服务。传感器通过官方 PawnIO 驱动访问。若驱动缺失，在确认 UAC 后助手会自动安装，不再单独询问，使用随附的官方安装程序 `Resources\PawnIO_setup.exe`；可在 Windows「已安装的应用」中卸载驱动。FPS 由官方 PresentMon 通过 ETW 测量。可在设置中手动停止或启动助手。如果拒绝 UAC，卡片会显示「需要助手」，其余功能继续工作。在「仅为我安装」和便携版中不会启动提权助手：需要助手的指标保持不可用，并提示为所有用户安装到 `Program Files`。
+
+## 指标
+
+| 指标 | 显示内容 | 来源 |
+|---|---|---|
+| 显卡负载 | 图形处理器占用率 | NVIDIA NVML；AMD/Intel — Windows 计数器或 LibreHardwareMonitor + 助手 |
+| 显卡温度 | 显卡核心温度 | NVIDIA NVML；AMD/Intel — LibreHardwareMonitor + 助手 |
+| GPU Hot Spot | 芯片最热点温度 | LibreHardwareMonitor + 助手 |
+| 显存 | 已用 / 总显存 | NVIDIA NVML；AMD/Intel — Windows 计数器或 LibreHardwareMonitor + 助手 |
+| 显卡功耗 | 显卡功耗，瓦 | NVIDIA NVML；AMD/Intel — LibreHardwareMonitor + 助手 |
+| 处理器负载 | 总占用 + 曲线 | Windows 计数器 |
+| 处理器温度 | 封装温度，备用值取各核心最大值 | LibreHardwareMonitor + 助手 |
+| 各核心负载 | 线程迷你图表 | Windows 计数器 |
+| 内存 | 已用 / 总量、填充条 | Windows API |
+| 内存速度 | 频率、条数、容量、通道 | WMI |
+| 游戏 FPS | 当前应用的帧率、名称与图标 | PresentMon + 助手 |
+| SSD 温度 | 所选硬盘温度 | LibreHardwareMonitor + 助手 |
+| SSD 活动 | 所选物理硬盘活动度，% | Windows 计数器 |
+| 主板温度 | SuperIO 传感器 | LibreHardwareMonitor + 助手 |
+| 网络 | 接收与发送速率，Mbit/s | 网络适配器计数器 |
+| Ping | 延迟、抖动与丢包 | ICMP，默认关闭 |
+
+传感器不可用时显示「—」「无传感器」或「需要助手」。NVIDIA 需要安装驱动。AMD 与 Intel 在无助手的条件下提供名称、负载与显存；温度、Hot Spot、功耗、风扇转速和频率需要助手。风扇控制与功耗限制仅支持 NVIDIA。
+
+## 操作
+
+| 操作 | 方法 |
+|---|---|
+| 移动小部件 | 拖动空白区域 |
+| 调整大小 | 拖动任意边、角或右下角握柄 |
+| 整体缩放 | 设置中的滑块，或在小部件上 `Ctrl + 鼠标滚轮` |
+| 折叠为紧凑条 | 标题栏箭头按钮，或设置/托盘菜单项 |
+| 完全隐藏 | 标题栏方形按钮；点击舌片或托盘菜单项恢复 |
+| 鼠标穿透 | `Ctrl+Alt+L`；再次按下或用托盘菜单恢复正常模式 |
+| 折叠 / 展开紧凑条 | `Ctrl+Alt+H` 或标题栏箭头按钮 |
+| 设置 | `Ctrl+Alt+S`、再次运行 EXE 或托盘菜单 |
+| 控制中心：概览、图表、进程、报告 | 托盘菜单 →「控制中心…」；也可从设置重新打开 |
+| 托盘菜单 | 右键点击托盘中的 PulseEye 图标或小部件 |
+
+操作立即生效并自动保存。切换格式后小部件会在当前显示器上居中。快捷键在「控制中心 → 快速」中修改。
+
+## 设置与数据存储
+
+设置文件：`%APPDATA%\PulseEye\settings.json`（原子写入）。若该目录不可用，则使用 `%LOCALAPPDATA%\PulseEye\settings.json` 或程序旁的 `data\settings.json`。如果启动时无法读取文件，自动保存在重启前会被暂停，控制中心会显示警告、`settings.json.bad-<日期-时间>` 备份路径以及「覆盖保存（带备份）」按钮。
+
+保存内容：窗口位置与尺寸、格式、各格式的设计、紧凑条尺寸、指标顺序与可见性、所选磁盘、语言、透明度、刷新率、始终置顶、鼠标穿透、舌片状态与坐标、自启动、时钟显示、全局快捷键、托盘图标模式、历史长度、进程行数、风扇模式与阈值、Web 面板与 PIN、游戏配置、通知阈值、风扇曲线、Ping、任务栏迷你条设置，以及取消跟踪的游戏列表。旧版本的设置会自动读取，缺少的字段使用安全的默认值。游戏会话报告保存在同一数据目录的 `session-reports.json`。
+
+- **自启动：** 主要方式是在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 中写入带 `--autostart` 参数的 `PulseEye` 值；若策略禁止写入注册表，则改为创建「启动」文件夹中的快捷方式。结果会被验证并显示在设置中，诊断信息写入 `%LOCALAPPDATA%\PulseEye\autostart.log`。
+- **桌面快捷方式：** 设置中行为区域底部的「创建桌面快捷方式」按钮或托盘菜单项。创建带程序图标的 `PulseEye.lnk`，不会修改设置。详见 [PRIVACY.md](PRIVACY.md)。
 
 ## 从源码构建
 
+要求：Windows 10/11 x64 与 [.NET SDK 9](https://dotnet.microsoft.com/download/dotnet/9.0)。
+
 ```powershell
-git clone https://github.com/Volmemarus362/PulseEye.git
+git clone https://github.com/Volmemarus362/PulseEye.git PulseEye
 cd PulseEye
 dotnet build .\PulseEye.csproj -c Release
 dotnet run --project .\PulseEye.csproj -c Release
+```
+
+测试是控制台运行器（不是 `dotnet test`）；详情与要求见 [CONTRIBUTING.md](CONTRIBUTING.md)：
+
+```powershell
+dotnet run --project .\tests\UpdaterTests\UpdaterTests.csproj -c Release -- --offline
+dotnet run --project .\tests\FeatureTests\FeatureTests.csproj -c Release
+```
+
+生成正式版本还需要 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（`ISCC.exe`）。安装程序、便携压缩包与校验和由脚本生成：
+
+```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps1
 ```
 
-打包脚本将自包含的 `win-x64` 版本发布到 `publish\`，在 `dist\` 生成压缩包与校验和；若系统有 ISCC，还会生成 Inno Setup 安装程序。`publish\`、`dist\`、`bin\`、`obj\`、`.uitest\` 不提交到 Git。
+脚本会把自包含的 `win-x64` 版本发布到 `publish/`，在 `dist/` 生成便携压缩包 `PulseEye-<version>-win-x64.zip` 和安装程序 `PulseEye-Setup-<version>.exe`，并生成 `dist/SHA256SUMS.txt`。`publish/`、`dist/`、`bin/`、`obj/`、`.uitest/` 不提交到 Git。
 
-## 安全、更新与隐私
+第三方组件：.NET、[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)、[PresentMon](https://github.com/GameTechDev/PresentMon)、[PawnIO](https://github.com/namazso/PawnIO)。完整许可证清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)；PresentMon 与 PawnIO 的许可证文本随附于 `Resources` 目录。
 
-- 可选更新检查仅读取公开的 GitHub Releases；只有发现正式安装包且 SHA-256 匹配时才安装。未签名程序仍可能触发 SmartScreen，PulseEye 不会绕过 Windows 安全警告。
-- 风扇控制使用 NVIDIA NVML 或 LibreHardwareMonitor 支持的控制器；退出、失去控制或温度过高时恢复固件自动模式。主板/CPU 风扇取决于检测到的控制器，部分硬件可能不支持。
-- 详见 [SECURITY.md](SECURITY.md)、[PRIVACY.md](PRIVACY.md)、[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。第三方组件包括 .NET、LibreHardwareMonitor、PresentMon、PawnIO，遵循各自许可证。
+## 文档
+
+- [CHANGELOG.md](CHANGELOG.md) —— 版本历史。
+- [RELEASE_NOTES.md](RELEASE_NOTES.md) —— 当前 GitHub Release 的说明文本。
+- [CONTRIBUTING.md](CONTRIBUTING.md) —— 构建、测试、代码风格与 PR 规则。
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) —— 行为准则。
+- [SECURITY.md](SECURITY.md) —— 安全模型与漏洞报告。
+- [PRIVACY.md](PRIVACY.md) —— 程序在本地读取和保存的内容。
+- [RISKS.md](RISKS.md) —— 风险与限制。
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) —— 第三方组件与许可证。
+- [CODE_SIGNING.md](CODE_SIGNING.md) 与 [docs/SIGNING_AND_DISTRIBUTION.md](docs/SIGNING_AND_DISTRIBUTION.md) —— 代码签名、`winget` 与 `Scoop`。
 
 ## 贡献者
 
-- [Volmemarus362](https://github.com/Volmemarus362) — 作者与维护者。
-- [Vorand3Dart](https://github.com/Vorand3Dart) — 3.0.0 更新。
+- [Volmemarus362](https://github.com/Volmemarus362) —— 作者与维护者。
+- [Vorand3Dart](https://github.com/Vorand3Dart) —— 3.0.0 更新。
 
-[MIT 许可证](LICENSE) · [更新日志](CHANGELOG.md) · [发布说明](RELEASE_NOTES.md)
+## 许可证
+
+本项目使用 **MIT** 许可证 —— 见 [LICENSE](LICENSE)。
