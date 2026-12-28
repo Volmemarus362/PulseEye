@@ -1810,7 +1810,8 @@ public sealed class WirelessBatteryService : IDisposable
             {
                 pin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
                 ovPtr = AllocZeroOverlapped(ev);
-                bool ok = WriteFile(handle, pin.AddrOfPinnedObject(), (uint)buffer.Length, out _, ovPtr);
+                uint length = (uint)buffer.Length;
+                bool ok = WriteFile(handle, pin.AddrOfPinnedObject(), length, out uint written, ovPtr);
                 if (!ok)
                 {
                     if (Marshal.GetLastWin32Error() != ERROR_IO_PENDING) return false;
@@ -1821,9 +1822,9 @@ public sealed class WirelessBatteryService : IDisposable
                         GetOverlappedResult(handle, ovPtr, out _, bWait: true);
                         return false;
                     }
-                    return GetOverlappedResult(handle, ovPtr, out _, bWait: true);
+                    return GetOverlappedResult(handle, ovPtr, out uint done, bWait: true) && done == length;
                 }
-                return true;
+                return written == length;
             }
             finally
             {

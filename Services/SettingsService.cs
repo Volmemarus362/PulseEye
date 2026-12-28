@@ -59,6 +59,8 @@ public sealed class SettingsService
     // иначе при нескольких копиях (Roaming и портативный data рядом с exe) чтение брало бы
     // свежий файл из одного каталога, а запись уходила в другой и профили расходились.
     private string? _loadedDirectory;
+    // Резервная копия предыдущего профиля нужна для разбора редких сбоев: не переписываем её на каждое сохранение.
+    private static DateTime _lastPrevCopyUtc;
 
     internal SettingsService(IEnumerable<string> directories)
         : this(directories, Array.Empty<string>())
@@ -386,7 +388,7 @@ public sealed class SettingsService
         }
 
         if (IsRealProfile())
-            Diag($"СОХРАНЕНИЕ pid={Environment.ProcessId}; {Fingerprint(settings)}; стек: {StackSummary()}");
+            Diag($"СОХРАНЕНИЕ pid={Environment.ProcessId}; {Fingerprint(settings)}");
 
         foreach (var dir in SaveOrder())
         {
@@ -464,17 +466,46 @@ public sealed class SettingsService
                 return false;
             }
             Directory.CreateDirectory(dir);
+            // Два экземпляра PulseEye (в том числе с разными PULSEEYE_INSTANCE_SUFFIX) не должны
+            // одновременно менять один settings.json: запись сериализуется именованным мьютексом.
+            // Не удалось взять мьютекс за 3 секунды — не теряем сохранение: пишем как раньше,
+            // подмена файла атомарна.
+            Mutex? gate = null;
+            bool held = false;
+            try
+            {
+                try { gate = new Mutex(false, SaveLockName(dir)); } catch { }
+                if (gate != null)
+                {
+                    try { held = gate.WaitOne(3000); }
+                    catch (AbandonedMutexException) { held = true; }
+                    if (!held && IsRealProfile()) Diag($"СОХРАНЕНИЕ БЕЗ БЛОКИРОВКИ В {dest}: мьютекс не получен за 3 с");
+                }
             // Пишем во временный файл в том же каталоге, затем атомарно заменяем основной:
             // сбой питания или закрытие окна посреди записи не оставит обрезанный JSON.
             File.WriteAllText(tmp, json, Utf8NoBom);
             // Диагностика: перед перезаписью сохраняем предыдущий профиль, чтобы при следующем
             // сбросе было видно, что именно было в файле до него.
-            if (IsRealProfile())
+            if (IsRealProfile() && (DateTime.UtcNow - _lastPrevCopyUtc).TotalSeconds >= 30)
             {
-                try { if (File.Exists(dest)) File.Copy(dest, Path.Combine(dir, "settings.prev.json"), overwrite: true); } catch { }
+                try
+                {
+                    if (File.Exists(dest))
+                    {
+                        File.Copy(dest, Path.Combine(dir, "settings.prev.json"), overwrite: true);
+                        _lastPrevCopyUtc = DateTime.UtcNow;
+                    }
+                }
+                catch { }
             }
             File.Move(tmp, dest, overwrite: true);
             LastSavePath = dest;
+            }
+            finally
+            {
+                if (held && gate != null) try { gate.ReleaseMutex(); } catch { }
+                try { gate?.Dispose(); } catch { }
+            }
             return true;
         }
         catch (Exception ex)
@@ -484,6 +515,14 @@ public sealed class SettingsService
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             return false;
         }
+    }
+
+    /// <summary>Имя мьютекса записи settings.json — одинаковое для всех процессов, пишущих в этот каталог.</summary>
+    private static string SaveLockName(string dir)
+    {
+        string norm = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToLowerInvariant();
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(norm));
+        return "Local\\PulseEye.SettingsSave." + Convert.ToHexString(hash, 0, 8);
     }
 
     /// <summary>Каталог, откуда прочитан профиль, пробуем первым; остальные — запасные.</summary>
