@@ -86,7 +86,7 @@ body:
     id: settings-log
     attributes:
       label: Path to settings.log
-      description: Usually `%LOCALAPPDATA%\PulseEye\settings.log`. Attach the last lines or the whole file (drag it into this window). Before posting, remove the web panel PIN from the log and from `settings.json` — in versions 4.0.4 and earlier the PIN could appear in settings.log.
+      description: Usually `%LOCALAPPDATA%\PulseEye\settings.log`. Paste only the relevant sanitized lines (for example, the last 20–40 lines). Do not attach the whole file. Before posting, remove the web panel PIN from the log and from `settings.json` — in versions 4.0.4 and earlier the PIN could appear in settings.log.
       placeholder: "%LOCALAPPDATA%\\PulseEye\\settings.log"
     validations:
       required: false
