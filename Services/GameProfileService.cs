@@ -116,14 +116,50 @@ public sealed class PowerPlanJournal
     public bool RecoverAfterCrash(IPowerPlanSwitcher power)
     {
         if (_path == null || !File.Exists(_path)) return false;
+        string text;
         try
         {
-            string[] parts = File.ReadAllText(_path).Split('|');
-            return parts.Length == 2 && Guid.TryParse(parts[0], out var original) && Guid.TryParse(parts[1].Trim(), out var applied)
-                && power.GetActiveScheme() == applied && power.SetActiveScheme(original);
+            text = File.ReadAllText(_path);
         }
-        catch { return false; }
-        finally { Forget(); }
+        catch
+        {
+            // Файл занят или временно недоступен — оставляем до следующего запуска.
+            SettingsService.Note("журнал схемы питания: файл не прочитан, повтор при следующем запуске");
+            return false;
+        }
+        string[] parts = text.Split('|');
+        if (parts.Length != 2 || !Guid.TryParse(parts[0], out var original) || !Guid.TryParse(parts[1].Trim(), out var applied))
+        {
+            SettingsService.Note("журнал схемы питания: файл повреждён и удалён");
+            Forget();
+            return false;
+        }
+        Guid? active;
+        try { active = power.GetActiveScheme(); }
+        catch { active = null; }
+        if (active is null)
+        {
+            // Windows не сообщила схему — судить, наша ли она, нельзя; журнал остаётся для повтора.
+            SettingsService.Note("журнал схемы питания: не удалось определить активную схему, повтор при следующем запуске");
+            return false;
+        }
+        if (active != applied)
+        {
+            // Схему уже сменили (пользователь или другая программа) — возвращать нечего, журнал устарел.
+            Forget();
+            return false;
+        }
+        bool restored;
+        try { restored = power.SetActiveScheme(original); }
+        catch { restored = false; }
+        if (!restored)
+        {
+            // Не удалось вернуть прежнюю схему — журнал остаётся, попытка повторится при следующем запуске.
+            SettingsService.Note("журнал схемы питания: не удалось вернуть прежнюю схему, повтор при следующем запуске");
+            return false;
+        }
+        Forget();
+        return true;
     }
 }
 
@@ -214,6 +250,7 @@ public sealed class GameProfileService : IDisposable
     private bool _recoverLimit;     // прошлый запуск оборвался посреди игры
     private bool _planChanged;
     private Guid _prevPlan, _appliedPlan;
+    private bool _planRestoreWarned;
 
     public string? ActiveGame { get { lock (_sync) return _activeGame; } }
     public LocText ActiveProfileName { get { lock (_sync) return _activeProfileName; } }
@@ -501,10 +538,30 @@ public sealed class GameProfileService : IDisposable
         if (WindowsPowerPlanSwitcher.ParsePlanKey(planKey) is not Guid wanted)
         {
             if (!_planChanged) return null;
-            _planChanged = false;
-            _journal.Forget();
             // Если схему за время игры сменил сам пользователь или другая программа, их выбор важнее.
-            return _power.GetActiveScheme() == _appliedPlan && _power.SetActiveScheme(_prevPlan) ? "restored" : null;
+            Guid? nowActive = _power.GetActiveScheme();
+            if (nowActive is Guid now && now != _appliedPlan)
+            {
+                _planChanged = false;
+                _planRestoreWarned = false;
+                _journal.Forget();
+                return null;
+            }
+            if (nowActive is Guid && _power.SetActiveScheme(_prevPlan))
+            {
+                _planChanged = false;
+                _planRestoreWarned = false;
+                _journal.Forget();
+                return "restored";
+            }
+            // Не удалось вернуть схему (или Windows не сообщила её): журнал остаётся на диске,
+            // _prevPlan сохраняется, попытка повторится при следующем переключении и после перезапуска.
+            if (!_planRestoreWarned)
+            {
+                _planRestoreWarned = true;
+                SettingsService.Note("журнал схемы питания: прежнюю схему пока вернуть не удалось, повтор при следующем запуске");
+            }
+            return null;
         }
 
         Guid? current = _power.GetActiveScheme();
@@ -536,6 +593,7 @@ public sealed class GameProfileService : IDisposable
         _prevPlan = original;
         _appliedPlan = applied;
         _planChanged = true;
+        _planRestoreWarned = false;
         return planKey;
     }
 

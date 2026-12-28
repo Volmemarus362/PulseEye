@@ -6,6 +6,14 @@
 
 > **Anti-cheat note:** PulseEye does not inject into games. FPS/frame times come from Windows ETW via Intel PresentMon; hardware access uses LibreHardwareMonitor/PawnIO. This reduces incompatibility risks but does not guarantee anti-cheat approval — every vendor decides which drivers it allows.
 
+### PulseEye 4.0.3 highlights
+
+- **Settings stay safe when the profile cannot be read.** If `settings.json` fails to load at startup, autosaving is blocked until restart, the control center shows a warning with the path to a `settings.json.bad-<timestamp>` backup, and overwriting is only possible with an explicit "Save over (with backup)" button; the old file is backed up before any overwrite.
+- **Reliable power-plan rollback.** The saved previous plan is removed only after a confirmed restore. A failed restore is retried on the next start, and a manual plan change cancels the pending restore.
+- **Elevated helper only from a protected installation.** UAC and Task Scheduler helper launches, `PresentMon.exe` and `PawnIO_setup.exe` are allowed only from admin-owned `Program Files` / `ProgramData` (path, folder and nested `.exe/.dll/.json/.config` are checked). Per-user and portable copies run without elevation; CPU/board sensors, FPS, fan and power-limit controls stay unavailable with a prompt to install for all users. NVML is loaded only from `System32`/`DriverStore`.
+- **Hardened helper channels.** Network access is disabled, client and server verify each other, and fan/power-limit commands require the current session's secret.
+- **Verified with 823/823 feature tests**, offline UpdaterTests for 4.0.3, a Release build and the Inno Setup installer; a live check of the elevated helper from `Program Files` and the refusal for a per-user copy.
+
 ### PulseEye 4.0.2 highlights
 
 - **Settings no longer reset after a Windows restart.** On sign-out or shutdown, the session-ending event reached every process — including the background sensor helper (`PulseEye.exe --helper`), which does not load the user profile. The helper then saved its factory defaults (Graphite theme, mini-strip and ping off) over the user's settings, sometimes after the main instance had already saved the correct profile. Service processes now save nothing on exit; only the main instance writes settings. If 4.0.0/4.0.1 already reset your settings, updating will not restore them — but they will stop being reset.

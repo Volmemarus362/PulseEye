@@ -23,6 +23,7 @@ public sealed class HelperClient : IDisposable
     private volatile bool _connected;
     private volatile bool _busy;
     private volatile bool _disposed;
+    private volatile string? _secret;
     private LocText _error;
     private int _sessionId;
 
@@ -64,6 +65,9 @@ public sealed class HelperClient : IDisposable
 
     public SensorPayload? Payload => IsConnected ? _payload : null;
 
+    /// <summary>Сессионный секрет помощника для каналов команд (null — ещё не получен или помощник выключен).</summary>
+    public string? SessionSecret => _secret;
+
     /// <summary>
     /// Показания, пришедшие с прошлого вызова, одним пакетом: при редком опросе кадры и фризы не теряются.
     /// null — новых нет. Если за это время сменилась игра, вторая часть придёт со следующим вызовом.
@@ -87,6 +91,7 @@ public sealed class HelperClient : IDisposable
             _busy = true;
             _payload = null;
             _pending.Clear();
+            _secret = null;
             _connected = false;
             id = ++_sessionId;
             cts = new CancellationTokenSource();
@@ -105,6 +110,10 @@ public sealed class HelperClient : IDisposable
     {
         string? exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe)) throw new LocException("Не удалось определить путь к PulseEye.exe.");
+        // Повышенный помощник запускается только из защищённой установки (Program Files/ProgramData).
+        // Переносимая копия и папка обновлений в профиле пользователя правами администратора не поднимаются.
+        if (!NoElevate && !TrustedPath.IsProtectedInstallation(exe))
+            throw new LocException("Повышенный помощник (температуры ЦП и платы, FPS, кулер, лимит ГП) работает только из защищённой установки: установите PulseEye в Program Files для всех пользователей.");
         var psi = new ProcessStartInfo
         {
             FileName = exe,
@@ -142,6 +151,11 @@ public sealed class HelperClient : IDisposable
             try
             {
                 await pipe.ConnectAsync(350, token).ConfigureAwait(false);
+                if (!PipePeer.IsExpectedPulseEyeServer(pipe, requireElevated: !NoElevate))
+                {
+                    pipe.Dispose();
+                    throw new LocException("Канал датчиков занят посторонним процессом — подключение отклонено.");
+                }
                 return pipe;
             }
             catch (UnauthorizedAccessException ex)
@@ -232,6 +246,12 @@ public sealed class HelperClient : IDisposable
                     lock (_gate)
                     {
                         if (id != _sessionId) return;
+                        if (payload.Handshake)
+                        {
+                            if (!string.IsNullOrEmpty(payload.Auth)) _secret = payload.Auth;
+                            Volatile.Write(ref _lastReceivedTicks, DateTime.UtcNow.Ticks);
+                            continue;
+                        }
                         _payload = payload;
                         _pending.Add(payload);
                     }
@@ -285,6 +305,7 @@ public sealed class HelperClient : IDisposable
             _connected = false;
             _payload = null;
             _pending.Clear();
+            _secret = null;
             if (error is LocText problem) _error = problem;
             else if (clearError) _error = LocText.Empty;
             try { _cts?.Cancel(); } catch { }

@@ -16,10 +16,10 @@ namespace PulseEye.Services.Fans;
 public static class FanProtocol
 {
     /// <summary>Имя локального именованного канала команд (создаёт повышенный помощник).</summary>
-    public const string ControlPipeName = "PulseEye.Fans.Control.v1";
+    public static string ControlPipeName => "PulseEye.Fans.Control.v1" + HelperProtocol.InstanceSuffix;
 
     /// <summary>Отдельный канал команд GPU (NVML Power Limit / GPU Fan), не конкурирующий с LHM-сессией.</summary>
-    public const string GpuControlPipeName = "PulseEye.Gpu.Control.v1";
+    public static string GpuControlPipeName => "PulseEye.Gpu.Control.v1" + HelperProtocol.InstanceSuffix;
 
     public const int Version = 1;
 
@@ -70,6 +70,8 @@ public sealed class FanCommandRequest
     public List<FanTarget>? Targets { get; set; }
     public string? ClientVersion { get; set; }
     public int? Protocol { get; set; }
+    /// <summary>Сессионный секрет из приветствия помощника: без него команды отклоняются.</summary>
+    public string? Auth { get; set; }
 }
 
 /// <summary>Целевое значение одного канала для команды apply.</summary>
@@ -110,7 +112,7 @@ internal static class FanCommandParser
 {
     private static readonly HashSet<string> AllowedProperties = new(StringComparer.Ordinal)
     {
-        "cmd", "channel", "percent", "watts", "targets", "clientVersion", "protocol",
+        "cmd", "channel", "percent", "watts", "targets", "clientVersion", "protocol", "auth",
     };
 
     private static readonly HashSet<string> TargetProperties = new(StringComparer.Ordinal) { "channel", "percent" };
@@ -243,8 +245,23 @@ internal static class FanCommandParser
                 }
                 protocol = pv;
             }
+            string? auth = null;
+            if (props.TryGetValue("auth", out var au))
+            {
+                if (au.ValueKind != JsonValueKind.String)
+                {
+                    error = "auth must be a string";
+                    return false;
+                }
+                auth = au.GetString();
+                if (auth != null && auth.Length > 128)
+                {
+                    error = "auth is too long";
+                    return false;
+                }
+            }
 
-            var req = new FanCommandRequest { Cmd = cmd, ClientVersion = clientVersion, Protocol = protocol };
+            var req = new FanCommandRequest { Cmd = cmd, ClientVersion = clientVersion, Protocol = protocol, Auth = auth };
             if (cmd == "apply")
             {
                 if (!props.TryGetValue("targets", out var tg) || tg.ValueKind != JsonValueKind.Array)

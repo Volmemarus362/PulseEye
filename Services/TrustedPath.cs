@@ -83,6 +83,35 @@ public static class TrustedPath
     }
 
     /// <summary>
+    /// Запускать повышенного помощника можно только из установки под Program Files или ProgramData,
+    /// где обычный пользователь не может подменить программу и её файлы. Переносимая копия в профиле
+    /// пользователя (или в DSH) правами администратора не запускается.
+    /// </summary>
+    public static bool IsProtectedInstallation(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+        try
+        {
+            string full = Path.GetFullPath(exePath);
+            foreach (var folder in new[]
+            {
+                Environment.SpecialFolder.ProgramFiles,
+                Environment.SpecialFolder.ProgramFilesX86,
+                Environment.SpecialFolder.CommonApplicationData,
+            })
+            {
+                string root = Environment.GetFolderPath(folder);
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                string prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    return IsProgramTamperProof(full);
+            }
+            return false;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
     /// Папка в ProgramData для файлов повышенного помощника: пишут администраторы и система, читают все.
     /// null — папка уже существует с чужими правами (её мог заранее создать обычный процесс), писать туда нельзя.
     /// </summary>

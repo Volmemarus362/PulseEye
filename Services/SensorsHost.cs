@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -65,6 +66,13 @@ public static class SensorsHost
         try
         {
             try { if (LogPath.Value is { } path) File.WriteAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] helper start, pid={Environment.ProcessId}{Environment.NewLine}"); } catch { }
+            // Повышенный помощник, запущенный из папки, которую может изменить обычный пользователь
+            // (переносимая копия, каталог обновления в профиле), не должен работать с драйверами и ETW.
+            if (TrustedPath.IsElevated && !TrustedPath.IsProtectedInstallation(Environment.ProcessPath))
+            {
+                Log("отказ: повышенный помощник запущен из незащищённой папки: " + Environment.ProcessPath);
+                return 6;
+            }
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             using var pipe = CreatePipe();
             try
@@ -79,10 +87,14 @@ public static class SensorsHost
 
             Log("клиент подключён");
             var writer = new PayloadWriter(pipe);
+            // Сессионный секрет: его получает только клиент, прошедший проверку владельцем канала датчиков.
+            // Каналы команд вентиляторов и лимита мощности принимают команды только с этим секретом.
+            string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            writer.Send(new SensorPayload { Handshake = true, Auth = secret });
             EnsurePawnIo();
             using var hardware = new HardwareSensors();
             using var fps = new FpsTracker();
-            using var fanHost = new FanHelperHost(hardware, Log);
+            using var fanHost = new FanHelperHost(hardware, Log, auth: secret);
             fanHost.Start();
             fps.Start();
 
@@ -163,13 +175,22 @@ public static class SensorsHost
     private static PipeSecurity CreatePipeSecurity()
     {
         var security = new PipeSecurity();
-        security.SetSecurityDescriptorSddlForm("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)", AccessControlSections.Access);
+        // Authenticated Users сюда не входят: только SYSTEM, Administrators, владелец канала и
+        // пользователь интерактивного сеанса (UAC мог подтвердить другой администратор).
+        security.SetSecurityDescriptorSddlForm("D:P(A;;GA;;;SY)(A;;GA;;;BA)", AccessControlSections.Access);
         security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
         try
         {
             var user = WindowsIdentity.GetCurrent().User;
             if (user != null)
                 security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+        }
+        catch { }
+        try
+        {
+            string? interactive = PipePeer.GetInteractiveUserSid();
+            if (interactive != null)
+                security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(interactive), PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize, AccessControlType.Allow));
         }
         catch { }
         return security;
@@ -193,6 +214,11 @@ public static class SensorsHost
             if (!File.Exists(installer))
             {
                 Log("PawnIO: установщик не найден: " + installer);
+                return false;
+            }
+            if (!TrustedPath.IsProgramTamperProof(installer))
+            {
+                Log("PawnIO: установщик в недоверенной папке — запуск запрещён: " + installer);
                 return false;
             }
 

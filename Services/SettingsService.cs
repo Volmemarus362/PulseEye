@@ -45,9 +45,16 @@ public sealed class SettingsService
     public string? LastError { get; private set; }
     /// <summary>Что случилось с файлом настроек при загрузке — для сообщения пользователю. Пусто, если всё прочиталось.</summary>
     public LocText LoadProblem { get; private set; }
+    /// <summary>Последняя резервная копия, созданная перед заменой нечитаемого файла.</summary>
+    public string? LastBackupPath { get; private set; }
+    /// <summary>Файл настроек не прочитан при запуске: автоматически сохранять поверх него нельзя.</summary>
+    public bool SaveBlocked => _unreadPath != null;
 
     // Файл, который существует, но не прочитался: перед первой записью поверх него делаем копию.
     private string? _unreadPath;
+    // Все файлы, которые не прочитались при последней загрузке: их нельзя перезаписывать
+    // автоматически, даже если рабочим выбран другой профиль.
+    private readonly HashSet<string> _failedPaths = new(StringComparer.OrdinalIgnoreCase);
     // Каталог, из которого прочитан действующий профиль. Туда и сохраняем в первую очередь:
     // иначе при нескольких копиях (Roaming и портативный data рядом с exe) чтение брало бы
     // свежий файл из одного каталога, а запись уходила в другой и профили расходились.
@@ -114,6 +121,7 @@ public sealed class SettingsService
         LastError = null;
         LoadProblem = LocText.Empty;
         _unreadPath = null;
+        _failedPaths.Clear();
         _loadedDirectory = null;
 
         // Сначала ищем профиль текущего имени, и только если его нет вовсе — профиль SysPulse,
@@ -173,6 +181,7 @@ public sealed class SettingsService
             }
             catch (Exception ex)
             {
+                _failedPaths.Add(candidate.Path);
                 LastError = ex.Message;
                 TryLog($"не удалось прочитать {candidate.Path}: {ex.Message}");
                 // Для сообщения пользователю важнее самый свежий по времени файла из нечитаемых.
@@ -185,12 +194,16 @@ public sealed class SettingsService
         {
             if (failed is { } bad)
             {
-                if (bad.Error is JsonException) LoadProblem = new LocText("Файл настроек повреждён, загружены запасные значения. Его копия: {0}", BackUp(bad.Path));
-                else
+                _unreadPath = bad.Path;
+                if (bad.Error is JsonException)
                 {
-                    _unreadPath = bad.Path;
-                    LoadProblem = new LocText("Файл настроек сейчас недоступен, загружены запасные значения: {0}", bad.Error.Message);
+                    string copy = BackUp(bad.Path);
+                    LoadProblem = copy != "—"
+                        ? new LocText("Настройки не загружены из-за ошибки чтения, изменения не сохраняются до перезапуска. Файл повреждён, его копия: {0}", copy)
+                        : new LocText("Настройки не загружены из-за ошибки чтения, изменения не сохраняются до перезапуска. Файл: {0}. Ошибка: {1}", bad.Path, bad.Error.Message);
                 }
+                else
+                    LoadProblem = new LocText("Настройки не загружены из-за ошибки чтения, изменения не сохраняются до перезапуска. Файл: {0}. Ошибка: {1}", bad.Path, bad.Error.Message);
             }
             return Defaults();
         }
@@ -209,12 +222,16 @@ public sealed class SettingsService
         // возможно, в нём были более новые настройки. Более старые сбои только пишем в журнал.
         if (failed is { } problem && problem.Modified > best.Modified && LoadProblem.IsEmpty)
         {
-            if (problem.Error is JsonException) LoadProblem = new LocText("Файл настроек повреждён, загружены запасные значения. Его копия: {0}", BackUp(problem.Path));
-            else
+            _unreadPath = problem.Path;
+            if (problem.Error is JsonException)
             {
-                _unreadPath = problem.Path;
-                LoadProblem = new LocText("Файл настроек сейчас недоступен, загружены запасные значения: {0}", problem.Error.Message);
+                string copy = BackUp(problem.Path);
+                LoadProblem = copy != "—"
+                    ? new LocText("Настройки не загружены из-за ошибки чтения, изменения не сохраняются до перезапуска. Файл повреждён, его копия: {0}", copy)
+                    : new LocText("Настройки не загружены из-за ошибки чтения, изменения не сохраняются до перезапуска. Файл: {0}. Ошибка: {1}", problem.Path, problem.Error.Message);
             }
+            else
+                LoadProblem = new LocText("Настройки не загружены из-за ошибки чтения, изменения не сохраняются до перезапуска. Файл: {0}. Ошибка: {1}", problem.Path, problem.Error.Message);
         }
 
         if (best.Dropped.Count > 0)
@@ -235,6 +252,13 @@ public sealed class SettingsService
     /// </summary>
     public bool TryUsePrimary(AppSettings settings)
     {
+        // Нечитаемый при запуске профиль не перекрываем даже копией запасного профиля:
+        // это мог быть более новый файл пользователя, и заменить его можно только его решением.
+        if (_unreadPath != null)
+        {
+            LastError = "settings file was not read at startup: " + _unreadPath;
+            return false;
+        }
         if (_loadedDirectory == null || _directories.Count == 0) return false;
         string primary = _directories[0];
         if (string.Equals(_loadedDirectory, primary, StringComparison.OrdinalIgnoreCase)) return true;
@@ -328,10 +352,10 @@ public sealed class SettingsService
         }
     }
 
-    private static string BackUp(string path)
+    private string BackUp(string path)
     {
         string copy = path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-        try { File.Copy(path, copy, overwrite: true); return copy; }
+        try { File.Copy(path, copy, overwrite: true); LastBackupPath = copy; return copy; }
         catch (Exception ex) { TryLog($"не удалось скопировать {path}: {ex.Message}"); return "—"; }
     }
 
@@ -339,6 +363,16 @@ public sealed class SettingsService
     {
         LastSavePath = null;
         LastError = null;
+        // Файл настроек не прочитался при запуске (повреждён или был занят): автосохранение
+        // поверх него могло бы уничтожить более новые настройки пользователя. Все обычные
+        // сохранения (включая выход из приложения и выход из Windows) блокируются до
+        // перезапуска либо до явного решения пользователя (ForceSave).
+        if (_unreadPath != null)
+        {
+            LastError = "settings file was not read at startup: " + _unreadPath;
+            if (IsRealProfile()) Diag($"СОХРАНЕНИЕ ЗАБЛОКИРОВАНО: не прочитан при загрузке {_unreadPath}; pid={Environment.ProcessId}; стек: {StackSummary()}");
+            return false;
+        }
         // Штамп — единственный надёжный признак свежести профиля: время файла меняют
         // копирование, синхронизация и переустановка, а штамп меняется только при сохранении.
         settings.SavedAtUtc = DateTime.UtcNow;
@@ -362,21 +396,77 @@ public sealed class SettingsService
         return false;
     }
 
-    private bool TrySaveTo(string dir, string json)
+    /// <summary>
+    /// Явное сохранение текущих настроек поверх нечитаемого при запуске файла — только по
+    /// действию пользователя (кнопка «Сохранить поверх»). Перед любой попыткой перезаписи
+    /// создаются резервные копии заменяемых файлов; если копию сделать не удалось, запись не
+    /// выполняется. После успеха профиль закрепляется в основном каталоге, блокировка снимается.
+    /// </summary>
+    public bool ForceSave(AppSettings settings)
+    {
+        LastSavePath = null;
+        LastError = null;
+        LastBackupPath = null;
+        if (_directories.Count == 0) return false;
+        string primary = _directories[0];
+        string dest = Path.Combine(primary, FileName);
+        var targets = new List<string>();
+        var backups = new List<string>();
+        try { if (File.Exists(dest)) targets.Add(dest); } catch { }
+        try { if (_unreadPath != null && File.Exists(_unreadPath) && !string.Equals(_unreadPath, dest, StringComparison.OrdinalIgnoreCase)) targets.Add(_unreadPath); } catch { }
+        foreach (string target in targets)
+        {
+            string copy = BackUp(target);
+            if (copy == "—")
+            {
+                LastError = "backup failed: " + target;
+                if (IsRealProfile()) Diag($"СОХРАНЕНИЕ ПОВЕРХ ЗАБЛОКИРОВАНО: не удалось сделать копию {target}");
+                return false;
+            }
+            backups.Add(copy);
+        }
+        settings.SavedAtUtc = DateTime.UtcNow;
+        string json;
+        try { json = JsonSerializer.Serialize(settings, Options); }
+        catch (Exception ex)
+        {
+            LastError = ex.Message;
+            TryLog("сериализация: " + ex.Message);
+            return false;
+        }
+        if (IsRealProfile()) Diag($"СОХРАНЕНИЕ ПОВЕРХ (с бэкапом): pid={Environment.ProcessId}; {Fingerprint(settings)}");
+        if (!TrySaveTo(primary, json, allowFailedOverwrite: true))
+        {
+            // Копии уже лежат на диске: если запись не удалась, сохраняем путь к ним для сообщения.
+            if (backups.Count > 0 && LastError != null) LastError += "; backup: " + string.Join("; ", backups);
+            return false;
+        }
+        _loadedDirectory = primary;
+        _unreadPath = null;
+        _failedPaths.Remove(dest);
+        LoadProblem = LocText.Empty;
+        LoadedFromPath = dest;
+        return true;
+    }
+
+    private bool TrySaveTo(string dir, string json, bool allowFailedOverwrite = false)
     {
         string tmp = Path.Combine(dir, FileName + "." + Environment.ProcessId + ".tmp");
+        string dest = Path.Combine(dir, FileName);
         try
         {
+            // Нечитаемый при запуске файл в этом каталоге не затираем даже через запасной
+            // путь записи: сохраняемся в следующий доступный каталог, а этот профиль остаётся.
+            if (!allowFailedOverwrite && _failedPaths.Contains(dest))
+            {
+                LastError = "file was not read at startup, refusing to overwrite: " + dest;
+                if (IsRealProfile()) Diag($"СОХРАНЕНИЕ В {dest} ПРОПУЩЕНО: файл не прочитан при загрузке");
+                return false;
+            }
             Directory.CreateDirectory(dir);
             // Пишем во временный файл в том же каталоге, затем атомарно заменяем основной:
             // сбой питания или закрытие окна посреди записи не оставит обрезанный JSON.
             File.WriteAllText(tmp, json, Utf8NoBom);
-            if (_unreadPath != null)
-            {
-                if (string.Equals(_unreadPath, Path.Combine(dir, FileName), StringComparison.OrdinalIgnoreCase)) BackUp(_unreadPath);
-                _unreadPath = null;
-            }
-            string dest = Path.Combine(dir, FileName);
             // Диагностика: перед перезаписью сохраняем предыдущий профиль, чтобы при следующем
             // сбросе было видно, что именно было в файле до него.
             if (IsRealProfile())

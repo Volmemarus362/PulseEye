@@ -227,6 +227,13 @@ public sealed class FpsTracker : IDisposable
             lock (_sync) if (_generation == gen) _error = PresentMonMissing;
             return;
         }
+        // В повышенном помощнике PresentMon запускается только из защищённой установки,
+        // иначе подменённый exe получил бы права администратора.
+        if (TrustedPath.IsElevated && !TrustedPath.IsProgramTamperProof(exe))
+        {
+            lock (_sync) if (_generation == gen) _error = PresentMonMissing;
+            return;
+        }
 
         Process? proc = null;
         try

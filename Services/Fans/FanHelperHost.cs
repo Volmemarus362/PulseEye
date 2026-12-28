@@ -3,12 +3,11 @@ using System.IO;
 using System.IO.Pipes;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Runtime.InteropServices;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Win32.SafeHandles;
 
 namespace PulseEye.Services.Fans;
 
@@ -32,6 +31,7 @@ internal sealed class FanHelperHost : IDisposable
     private readonly Action<string> _log;
     private readonly string _pipeName;
     private readonly string _gpuPipeName;
+    private readonly string? _auth;
     private readonly Func<IGpuFanDevice> _gpuFactory;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _clientSync = new();
@@ -61,13 +61,15 @@ internal sealed class FanHelperHost : IDisposable
     private readonly UnhandledExceptionEventHandler _unhandledHandler;
 
     /// <param name="gpuFactory">Управление кулером NVIDIA; по умолчанию NVML, в тестах — подделка.</param>
+    /// <param name="auth">Сессионный секрет из приветствия канала датчиков; null — проверка выключена (тесты).</param>
     public FanHelperHost(IFanHardware hardware, Action<string>? log = null, Func<IGpuFanDevice>? gpuFactory = null,
-        string pipeName = FanProtocol.ControlPipeName, string gpuPipeName = FanProtocol.GpuControlPipeName)
+        string? pipeName = null, string? gpuPipeName = null, string? auth = null)
     {
         _log = log ?? (_ => { });
         _gpuFactory = gpuFactory ?? (() => new NvmlSensor());
-        _pipeName = pipeName;
-        _gpuPipeName = gpuPipeName;
+        _pipeName = string.IsNullOrWhiteSpace(pipeName) ? FanProtocol.ControlPipeName : pipeName;
+        _gpuPipeName = string.IsNullOrWhiteSpace(gpuPipeName) ? FanProtocol.GpuControlPipeName : gpuPipeName;
+        _auth = string.IsNullOrEmpty(auth) ? null : auth;
         _controller = new FanHardwareController(hardware, _log);
         _processExitHandler = (_, _) => SafeExitRestore("process-exit");
         _unhandledHandler = (_, _) => SafeExitRestore("unhandled-exception");
@@ -212,6 +214,12 @@ internal sealed class FanHelperHost : IDisposable
                 await TryWriteAsync(pipe, BuildGpuResponse("", false, Rejected(parseError)), ct).ConfigureAwait(false);
                 continue;
             }
+            if (!IsAuthorized(request))
+            {
+                _log("FAN GPU: команда без действующего ключа сессии отклонена");
+                await TryWriteAsync(pipe, BuildGpuResponse(request.Cmd, false, Rejected("authentication required")), ct).ConfigureAwait(false);
+                return;
+            }
 
             Volatile.Write(ref _gpuLastActivityUtcTicks, DateTime.UtcNow.Ticks);
             FanCommandResponse response;
@@ -308,6 +316,12 @@ internal sealed class FanHelperHost : IDisposable
                 await TryWriteAsync(pipe, BuildResponse("", false, Rejected(parseError)), ct).ConfigureAwait(false);
                 continue;
             }
+            if (!IsAuthorized(request))
+            {
+                _log("FAN: команда без действующего ключа сессии отклонена");
+                await TryWriteAsync(pipe, BuildResponse(request.Cmd, false, Rejected("authentication required")), ct).ConfigureAwait(false);
+                return;
+            }
 
             Volatile.Write(ref _lastActivityUtcTicks, DateTime.UtcNow.Ticks);
             FanCommandResponse response;
@@ -326,6 +340,14 @@ internal sealed class FanHelperHost : IDisposable
     }
 
     private static LocText Rejected(string detail) => new("помощник отклонил команду: {0}", detail);
+
+    /// <summary>Сравнение секрета за постоянное время; без секрета (тесты) любая команда разрешена.</summary>
+    private bool IsAuthorized(FanCommandRequest request)
+    {
+        if (_auth == null) return true;
+        if (request.Auth == null) return false;
+        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(_auth), Encoding.UTF8.GetBytes(request.Auth));
+    }
 
     private FanCommandResponse HandleCommand(FanCommandRequest request)
     {
@@ -577,15 +599,17 @@ internal sealed class FanHelperHost : IDisposable
     }
 
     /// <summary>
-    /// Команды принимаются только от самого PulseEye: клиент канала должен быть запущен из того же exe, что и помощник.
+    /// Команды принимаются только от самого PulseEye: клиент канала должен быть запущен из того же exe,
+    /// что и помощник, и от текущего пользователя помощника или пользователя интерактивного сеанса.
     /// </summary>
     private bool IsOwnClient(NamedPipeServerStream pipe)
     {
-        string client = PipeClient.GetImagePath(pipe);
+        uint pid = PipePeer.GetClientProcessId(pipe);
+        string client = PipePeer.GetImagePath(pid);
         try
         {
-            if (client.Length > 0 && Environment.ProcessPath is { Length: > 0 } own
-                && string.Equals(Path.GetFullPath(client), Path.GetFullPath(own), StringComparison.OrdinalIgnoreCase)) return true;
+            if (pid != 0 && PipePeer.IsExpectedPulseEyeProcess(pid, requireElevated: false)
+                && PipePeer.IsCurrentUserOrInteractive(pid)) return true;
         }
         catch { }
         // Не чаще раза в минуту: иначе посторонняя программа раздула бы журнал.
@@ -612,6 +636,13 @@ internal sealed class FanHelperHost : IDisposable
                 security.AddAccessRule(new PipeAccessRule(user, PipeRights(), AccessControlType.Allow));
         }
         catch { }
+        try
+        {
+            string? interactive = PipePeer.GetInteractiveUserSid();
+            if (interactive != null)
+                security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(interactive), PipeRights(), AccessControlType.Allow));
+        }
+        catch { }
         return security;
     }
 
@@ -620,40 +651,4 @@ internal sealed class FanHelperHost : IDisposable
     private static PipeAccessRights PipeRights() => TrustedPath.IsElevated
         ? PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize
         : PipeAccessRights.FullControl;
-}
-
-/// <summary>Кто подключился к именованному каналу.</summary>
-internal static class PipeClient
-{
-    private const uint ProcessQueryLimitedInformation = 0x1000;
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint processId);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint processId);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref uint size);
-
-    [DllImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr handle);
-
-    /// <summary>Полный путь exe подключившегося процесса или пустая строка.</summary>
-    public static string GetImagePath(NamedPipeServerStream pipe)
-    {
-        if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint pid)) return "";
-        IntPtr process = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (process == IntPtr.Zero) return "";
-        try
-        {
-            var name = new StringBuilder(1024);
-            uint size = (uint)name.Capacity;
-            return QueryFullProcessImageName(process, 0, name, ref size) ? name.ToString() : "";
-        }
-        finally { CloseHandle(process); }
-    }
 }
