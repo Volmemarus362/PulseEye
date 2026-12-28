@@ -1,5 +1,7 @@
 # PulseEye 4.0.3 — исправления безопасности и надёжности
 
+*Изменения на английском:* см. раздел «English summary» ниже.
+
 PulseEye 4.0.3 — небольшое обновление с исправлениями, найденными при аудите 4.0.2. Оно делает надёжнее сохранение настроек, возврат схемы электропитания и защиту повышенного помощника датчиков.
 
 ## Что исправлено
@@ -26,3 +28,11 @@ PulseEye 4.0.3 — небольшое обновление с исправлен
 - `PulseEye-Setup-4.0.3.exe` — установщик для Windows 10/11 x64 (рекомендуется).
 - `PulseEye-4.0.3-win-x64.zip` — портативная автономная сборка (распаковать всю папку; повышенный помощник датчиков в ней не запускается).
 - `SHA256SUMS.txt` — контрольные суммы обоих файлов.
+
+## English summary (4.0.3)
+
+- **Settings with a corrupt profile.** If `settings.json` cannot be read at startup, the app no longer overwrites it with factory defaults on exit or when settings change. The Control Center shows a warning, a copy `settings.json.bad-<date-time>` is kept next to the corrupt file, and replacing the file with current settings is possible only manually — with the "Save over (with backup)" button, which creates a backup of the previous file before overwriting.
+- **Power plan.** The record of the plan that was active before a game launch is now deleted only after a confirmed restore. If restoring the plan fails (for example, due to permissions), the attempt is repeated on the next start. If you change the plan yourself, the old record is no longer applied.
+- **Elevated helper — only from a protected installation.** Launching the helper via UAC and the Scheduled Task, as well as `PresentMon.exe` and `PawnIO_setup.exe`, is allowed only from `Program Files` / `ProgramData` with an administrative owner (the path, folder and nested `.exe`, `.dll`, `.json`, `.config` are checked). A copy in a user folder or the portable build works without elevation: CPU and board sensors, FPS, cooler and power-limit control are unavailable, and the app shows a message suggesting installation to `Program Files` for all users. The NVML library is loaded only from `System32` or `DriverStore`.
+- **Local helper channels.** The helper's communication channels are no longer available over the network and do not accept anonymous connections. The client verifies that the same `PulseEye.exe` responds (elevated on a normal launch), and the helper verifies that commands come from `PulseEye.exe` of your or the interactive user. Fan and power-limit commands are accepted only with a one-time key of the current session.
+- **Update installer verification.** Before launching, the downloaded installer is checked against SHA-256 once more, and the file stays open for reading until installation ends, so it can no longer be swapped between verification and launch.
