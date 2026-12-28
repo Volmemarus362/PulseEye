@@ -628,14 +628,16 @@ public sealed class GameProfileService : IDisposable
             {
                 _planChanged = false;
                 _planRestoreWarned = false;
-                _journal.Forget();
+                if (!_journal.Forget())
+                    SettingsService.Note("журнал схемы питания: не удалось удалить файл журнала после смены схемы пользователем, файл будет очищен при следующем запуске");
                 return null;
             }
             if (nowActive is Guid && _power.SetActiveScheme(_prevPlan))
             {
                 _planChanged = false;
                 _planRestoreWarned = false;
-                _journal.Forget();
+                if (!_journal.Forget())
+                    SettingsService.Note("журнал схемы питания: не удалось удалить файл журнала после возврата прежней схемы, файл будет очищен при следующем запуске");
                 return "restored";
             }
             // Не удалось вернуть схему (или Windows не сообщила её): журнал остаётся на диске,
@@ -674,7 +676,9 @@ public sealed class GameProfileService : IDisposable
         if (!ok)
         {
             if (_warning.IsEmpty) _warning = "Выбранной схемы питания нет на этом компьютере — она не изменена.";
-            if (_planChanged) _journal.Remember(_prevPlan, _appliedPlan); else _journal.Forget();
+            bool restoredJournal = _planChanged ? _journal.Remember(_prevPlan, _appliedPlan) : _journal.Forget();
+            if (!restoredJournal)
+                SettingsService.Note("журнал схемы питания: не удалось восстановить прежнюю запись после неудачного переключения, файл будет очищен при следующем запуске");
             return null;
         }
         _prevPlan = original;
