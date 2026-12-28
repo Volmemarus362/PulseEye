@@ -109,6 +109,14 @@ public sealed class GpuFanSupervisor
                 return auto;
             }
 
+            // A2: первая ручная команда должна проходить ту же проверку допуска, что и повторные
+            // шаги в Step. Иначе при уже перегретой карте она успевает записать manual до следующего Step.
+            var blocked = ManualBlockReason(inputs, policy.MaxTempC);
+            if (blocked is LocText blockedText)
+            {
+                FallBackToAutoLocked(new LocText("Авто: {0}", blockedText));
+                return new FanCommandResult(false, blockedText, null);
+            }
             _policy = policy;
             var res = ApplyLocked(inputs, force: true, out _);
             if (res.Ok) return res;
@@ -147,6 +155,11 @@ public sealed class GpuFanSupervisor
             {
                 if (_waitingForHelper) return;
                 FallBackToAutoLocked("Авто: датчик GPU переподключается — ручной режим снят для безопасности");
+                return;
+            }
+            if (!ValidGpuReading(inputs))
+            {
+                FallBackToAutoLocked("Авто: недостоверная температура GPU — ручной режим снят для безопасности");
                 return;
             }
             if (inputs.GpuTempC >= _policy.MaxTempC)
@@ -220,15 +233,22 @@ public sealed class GpuFanSupervisor
         }
 
         var res = watts.HasValue ? _device.SetPowerLimitWatts(watts.Value) : _device.ResetPowerLimitDefault();
+        int appliedWatts = (int)Math.Round(watts ?? stock);
         if (!res.Ok && res.ErrorCode == NvmlSensor.NoPermission && _helperConnected())
         {
             var reply = _send(new FanCommandRequest { Cmd = "gpu_power_limit", Watts = watts });
             res = reply.Ok
                 ? new FanCommandResult(true, LocText.Empty, null)
-                : new FanCommandResult(false, reply.Error, null) { ErrorCode = reply.Reached ? 0 : NvmlSensor.NoPermission };
+                : new FanCommandResult(false, reply.Error, appliedWatts)
+                {
+                    ErrorCode = reply.Reached ? 0 : NvmlSensor.NoPermission,
+                    // A5: помощник получил команду, но ответа нет. Результат сверим по следующему чтению лимита.
+                    // Явный отрицательный ответ помощника — уже известный отказ, его подтверждать не нужно.
+                    Unconfirmed = reply.Reached && reply.Response == null,
+                };
         }
         if (!res.Ok) return res;
-        int applied = (int)Math.Round(watts ?? stock);
+        int applied = appliedWatts;
         // Видеокарта не всегда допускает запрошенное значение, поэтому показываем то, что вышло на деле.
         return new FanCommandResult(true, watts.HasValue
             ? new LocText("Лимит мощности: {0} Вт ({1}%)", applied, (int)Math.Round(applied * 100.0 / stock))
@@ -250,6 +270,21 @@ public sealed class GpuFanSupervisor
         _waitingForHelper = false;
         var res = _owner == Owner.None && !_restorePending ? new FanCommandResult(true, LocText.Empty, null) : ReleaseLocked();
         SetState("auto", res.Ok ? status : new LocText(RetryKey, res.Message));
+    }
+
+    /// <summary>A2: действительное показание NVIDIA — только при живом NVML и правдоподобной температуре.</summary>
+    private static bool ValidGpuReading(GpuFanInputs inputs) =>
+        inputs.NvmlOk && !double.IsNaN(inputs.GpuTempC) && !double.IsInfinity(inputs.GpuTempC)
+        && inputs.GpuTempC > 0;
+
+    /// <summary>A2: единое условие допуска ручного режима для SetPolicy и Step; null — режим разрешён.</summary>
+    private static LocText? ManualBlockReason(GpuFanInputs inputs, double maxTempC)
+    {
+        if (!inputs.NvmlOk) return "NVML недоступна — ручной режим запрещён";
+        if (!ValidGpuReading(inputs)) return "датчик GPU вернул недостоверную температуру — ручной режим запрещён";
+        if (inputs.GpuTempC >= maxTempC)
+            return new LocText("перегрев {0:0}°C ≥ {1:0}°C — ручной режим запрещён", Math.Round(inputs.GpuTempC), maxTempC);
+        return null;
     }
 
     /// <summary>true — помощник по-прежнему держит наш режим.</summary>

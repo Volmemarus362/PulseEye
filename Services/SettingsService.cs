@@ -36,8 +36,10 @@ public sealed class SettingsService
     private readonly List<string> _directories = new();
     private readonly List<string> _legacyDirectories = new();
 
-    /// <summary>Основной каталог настроек (для совместимости и диагностики).</summary>
-    public string DirectoryPath => _directories[0];
+    /// <summary>Каталог, в который реально пойдёт следующее сохранение (загруженный профиль, если он не прежнего имени).</summary>
+    public string DirectoryPath => SaveOrder().First();
+    /// <summary>Каталоги сохранения в порядке приоритета: действующий первым.</summary>
+    public IReadOnlyList<string> SaveDirectories => SaveOrder().ToList();
     public string FilePath => Path.Combine(DirectoryPath, FileName);
     public IReadOnlyList<string> CandidateDirectories => _directories;
     public string? LoadedFromPath { get; private set; }

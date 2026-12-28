@@ -166,6 +166,18 @@ public sealed class NvmlSensor : IGpuFanDevice
         }
     }
 
+    /// <summary>Сенсор поверх подставного набора функций NVML (только для тестов).</summary>
+    internal NvmlSensor(NvmlApi api, IntPtr device)
+    {
+        _api = api;
+        _device = device;
+        _nvmlInitialized = true;
+        _everInitialized = true;
+        _available = true;
+        _health = GpuHealth.Ok;
+        _status = "ok";
+    }
+
     /// <summary>
     /// Пытается восстановить/инициализировать NVML, если сейчас сенсор нездоров и подошло время следующей попытки.
     /// Возвращает true, если сенсор сейчас готов к чтению. Никогда не бросает исключений.
@@ -363,6 +375,10 @@ public sealed class NvmlSensor : IGpuFanDevice
             {
                 if (_disposed) return new FanCommandResult(false, "сенсор остановлен", null);
                 if (!EnsureWritableLocked()) return new FanCommandResult(false, _status, null);
+                // A10: ручной режим и возврат в Auto проверяются одной и той же capability-функцией:
+                // если Auto вернуть нечем, ручной режим тоже нельзя включать, и наоборот.
+                var capability = GetFanControlCapability();
+                if (!capability.Supported) return new FanCommandResult(false, capability.Message, null);
                 var api = _api!;
                 IntPtr dev = _device;
 
@@ -406,6 +422,9 @@ public sealed class NvmlSensor : IGpuFanDevice
             {
                 if (_disposed) return new FanCommandResult(false, "сенсор остановлен", null) { Auto = true };
                 if (!EnsureWritableLocked()) return new FanCommandResult(false, _status, null) { Auto = true };
+                // A10: та же проверка, что и у SetFanManual: нужны и ручной API, и возврат в Auto.
+                var capability = GetFanControlCapability();
+                if (!capability.Supported) return new FanCommandResult(false, capability.Message, null) { Auto = true };
                 var api = _api!;
                 IntPtr dev = _device;
 
@@ -1032,14 +1051,14 @@ public sealed class NvmlSensor : IGpuFanDevice
     // ------------------------------------------------------------------ структуры и делегаты NVML
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Utilization
+    internal struct Utilization
     {
         public uint Gpu;
         public uint Memory;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct MemoryInfo
+    internal struct MemoryInfo
     {
         public ulong Total;
         public ulong Free;
@@ -1048,7 +1067,7 @@ public sealed class NvmlSensor : IGpuFanDevice
 
     /// <summary>nvmlFanSpeedInfo_v1_t: version = sizeof(struct) | (1 &lt;&lt; 24), fan — вход, speed (RPM) — выход.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    private struct FanSpeedInfo
+    internal struct FanSpeedInfo
     {
         public uint Version;
         public uint Fan;
@@ -1056,86 +1075,86 @@ public sealed class NvmlSensor : IGpuFanDevice
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int InitFn();
+    internal delegate int InitFn();
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int ShutdownFn();
+    internal delegate int ShutdownFn();
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetCountFn(out uint deviceCount);
+    internal delegate int DeviceGetCountFn(out uint deviceCount);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetHandleFn(uint index, out IntPtr device);
+    internal delegate int DeviceGetHandleFn(uint index, out IntPtr device);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetNameFn(IntPtr device, [Out] byte[] name, uint length);
+    internal delegate int DeviceGetNameFn(IntPtr device, [Out] byte[] name, uint length);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetTemperatureFn(IntPtr device, int sensorType, out uint temperature);
+    internal delegate int DeviceGetTemperatureFn(IntPtr device, int sensorType, out uint temperature);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetUtilizationFn(IntPtr device, out Utilization utilization);
+    internal delegate int DeviceGetUtilizationFn(IntPtr device, out Utilization utilization);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetMemoryInfoFn(IntPtr device, out MemoryInfo memory);
+    internal delegate int DeviceGetMemoryInfoFn(IntPtr device, out MemoryInfo memory);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetPowerUsageFn(IntPtr device, out uint power);
+    internal delegate int DeviceGetPowerUsageFn(IntPtr device, out uint power);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DevicePowerLimitFn(IntPtr device, out uint limit);
+    internal delegate int DevicePowerLimitFn(IntPtr device, out uint limit);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceSetPowerLimitFn(IntPtr device, uint limit);
+    internal delegate int DeviceSetPowerLimitFn(IntPtr device, uint limit);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DevicePowerLimitConstraintsFn(IntPtr device, out uint minLimit, out uint maxLimit);
+    internal delegate int DevicePowerLimitConstraintsFn(IntPtr device, out uint minLimit, out uint maxLimit);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetClockInfoFn(IntPtr device, int type, out uint clock);
+    internal delegate int DeviceGetClockInfoFn(IntPtr device, int type, out uint clock);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetTemperatureThresholdFn(IntPtr device, int thresholdType, out uint temperature);
+    internal delegate int DeviceGetTemperatureThresholdFn(IntPtr device, int thresholdType, out uint temperature);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetThrottleReasonsFn(IntPtr device, out ulong reasons);
+    internal delegate int DeviceGetThrottleReasonsFn(IntPtr device, out ulong reasons);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetFanSpeedFn(IntPtr device, out uint speed);
+    internal delegate int DeviceGetFanSpeedFn(IntPtr device, out uint speed);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetNumFansFn(IntPtr device, out uint numFans);
+    internal delegate int DeviceGetNumFansFn(IntPtr device, out uint numFans);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetFanSpeedV2Fn(IntPtr device, uint fan, out uint speed);
+    internal delegate int DeviceGetFanSpeedV2Fn(IntPtr device, uint fan, out uint speed);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetFanSpeedRpmFn(IntPtr device, ref FanSpeedInfo fanSpeed);
+    internal delegate int DeviceGetFanSpeedRpmFn(IntPtr device, ref FanSpeedInfo fanSpeed);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetMinMaxFanSpeedFn(IntPtr device, out uint minSpeed, out uint maxSpeed);
+    internal delegate int DeviceGetMinMaxFanSpeedFn(IntPtr device, out uint minSpeed, out uint maxSpeed);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetFanControlPolicyV2Fn(IntPtr device, uint fan, out uint policy);
+    internal delegate int DeviceGetFanControlPolicyV2Fn(IntPtr device, uint fan, out uint policy);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceSetFanSpeedV2Fn(IntPtr device, uint fan, uint speed);
+    internal delegate int DeviceSetFanSpeedV2Fn(IntPtr device, uint fan, uint speed);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceSetDefaultFanSpeedV2Fn(IntPtr device, uint fan);
+    internal delegate int DeviceSetDefaultFanSpeedV2Fn(IntPtr device, uint fan);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceSetFanControlPolicyFn(IntPtr device, uint fan, uint policy);
+    internal delegate int DeviceSetFanControlPolicyFn(IntPtr device, uint fan, uint policy);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DeviceGetFanControlPolicyFn(IntPtr device, uint fan, out uint policy);
+    internal delegate int DeviceGetFanControlPolicyFn(IntPtr device, uint fan, out uint policy);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int SystemGetDriverVersionFn([Out] byte[] version, uint length);
+    internal delegate int SystemGetDriverVersionFn([Out] byte[] version, uint length);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate IntPtr ErrorStringFn(int result);
+    internal delegate IntPtr ErrorStringFn(int result);
 
-    private sealed class NvmlApi
+    internal sealed class NvmlApi
     {
         public InitFn Init = null!;
         public ShutdownFn Shutdown = null!;
