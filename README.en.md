@@ -1,6 +1,6 @@
 # PulseEye
 
-> ⚠️ **[Important: risks, limitations and code signing](RISKS.md)** — read it before installing. This is an enthusiast project: sensor and driver readings may be wrong, and fan control changes real cooling.
+> ⚠️ **[Important: risks, limitations and code signing](RISKS.en.md)** — read it before installing. This is an enthusiast project: sensor and driver readings may be wrong, and fan control changes real cooling.
 
 [Русский](README.md) · [English](README.en.md) · [简体中文](README.zh.md)
 
@@ -8,9 +8,9 @@
 
 > **Anti-cheat note:** PulseEye does not inject DLLs into games. FPS and frame time come from Windows ETW events through Intel PresentMon 2.x, and sensors are read through the signed PawnIO driver instead of WinRing0. This reduces conflict risks but does not guarantee compatibility: every anti-cheat decides for itself which drivers it blocks. PawnIO 2.2.0 is bundled; if your system already has an older version, PulseEye does not update it — update it manually.
 
-![PulseEye — horizontal Horizon view with HID mouse battery](docs/screenshots/v315-widget-horizon.png)
+![PulseEye — horizontal Horizon view with HID mouse battery](docs/screenshots/widget-horizon.png)
 
-For the history of changes and details of each version see [CHANGELOG.md](CHANGELOG.md); release notes for the current release are in [RELEASE_NOTES.md](RELEASE_NOTES.md).
+For the history of changes and details of each version see [CHANGELOG.en.md](CHANGELOG.en.md); release notes for the current release are in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 ## Features
 
@@ -51,32 +51,36 @@ Open the Control Center from Settings, the tray menu, or by launching `PulseEye.
 
 ## Screenshots
 
-![PulseEye Control Center — overview](docs/screenshots/v2-overview.png)
+![PulseEye Control Center — overview](docs/screenshots/overview.png)
 
 ![Game sessions — stutter analysis and A/B comparison](docs/screenshots/sessions.png)
+
+![PulseEye Control Center — switching tabs](docs/screenshots/control-center-tabs.gif)
+
+![Live PulseEye widget](docs/screenshots/widget-live.gif)
 
 Screenshots show the Russian interface; PulseEye has 10 UI languages.
 
 | Charts and history | Fans |
 |---|---|
-| ![Charts](docs/screenshots/v2-charts.png) | ![Fans](docs/screenshots/v2-fans.png) |
+| ![Charts](docs/screenshots/charts.png) | ![Fans](docs/screenshots/fans.png) |
 
 | HID batteries | Quick settings |
 |---|---|
-| ![Batteries](docs/screenshots/v2-batteries.png) | ![Quick settings](docs/screenshots/v2-quick-settings.png) |
+| ![Batteries](docs/screenshots/batteries.png) | ![Quick settings](docs/screenshots/quick-settings.png) |
 
 | Processes | Web / profiles |
 |---|---|
-| ![Processes](docs/screenshots/v2-processes.png) | ![Web / profiles](docs/screenshots/v2-web-profiles.png) |
+| ![Processes](docs/screenshots/processes.png) | ![Web / profiles](docs/screenshots/web-profiles.png) |
 
 Compact strip with the clock: wide 660×60 and the minimum 400×40 (down to 320×40 without the battery indicator) — the brand name is hidden first, while metrics and time remain:
 
-![Compact strip 660×60](docs/screenshots/v2-compact-wide.png)
-![Compact strip 400×40](docs/screenshots/v2-compact-narrow.png)
+![Compact strip 660×60](docs/screenshots/compact-wide.png)
+![Compact strip 400×40](docs/screenshots/compact-narrow.png)
 
 | Horizontal Horizon | Vertical Graphite |
 |---|---|
-| ![Horizon](docs/screenshots/widget-horizontal-horizon.png) | ![Graphite](docs/screenshots/widget-vertical-graphite.png) |
+| ![Horizon](docs/screenshots/widget-horizontal.png) | ![Graphite](docs/screenshots/widget-vertical.png) |
 
 | Compact strip | Settings |
 |---|---|
@@ -107,7 +111,7 @@ The build is **not code-signed**, so Windows SmartScreen may warn once about lau
 - The installer is distributed without a paid digital signature, so SmartScreen may show an "Unknown publisher" warning. For the portable archive you can remove the internet mark before extracting: **Properties of the archive → Unblock → OK**, or `Unblock-File .\PulseEye-<version>-win-x64.zip`.
 - If the warning already appeared on launch: **More info → Run anyway** (or accept the launch in the "Windows Security" window). After the first approved launch PulseEye removes the internet mark from its own EXE/DLL files, so the warning does not appear for them again.
 
-The only way to fully remove the first warning for new users is code signing (Authenticode) and reputation with Microsoft; see [SECURITY.md](SECURITY.md) and [CODE_SIGNING.md](CODE_SIGNING.md).
+The only way to fully remove the first warning for new users is code signing (Authenticode) and reputation with Microsoft; see [SECURITY.en.md](SECURITY.en.md) and [CODE_SIGNING.en.md](CODE_SIGNING.en.md).
 
 ### Sensor helper
 
@@ -162,7 +166,7 @@ Settings file: `%APPDATA%\PulseEye\settings.json` (atomic write). If that folder
 Saved: window position and size, format, design per format, compact strip sizes, metric order and visibility, selected drives, language, opacity, refresh rate, always-on-top, click-through, tab visibility and coordinates, autostart, clock display, global hotkeys, tray icon mode, history length, top-process rows, fan mode and thresholds, web panel and PIN, game profiles, notification thresholds, fan curve, ping, taskbar mini-strip settings and the list of games excluded from tracking. Settings from previous versions load automatically; missing fields get safe defaults. Game-session reports live in `session-reports.json` in the same data folder.
 
 - **Autostart:** primarily a `PulseEye` value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with the `--autostart` argument; if policy blocks the registry write, a shortcut in the Startup folder is created. The result is verified and shown in Settings; diagnostics go to `%LOCALAPPDATA%\PulseEye\autostart.log`.
-- **Desktop shortcut:** the "Create desktop shortcut" button at the bottom of the behaviour section in Settings, or the tray menu item. Creates `PulseEye.lnk` with the app icon. Settings are not changed. See [PRIVACY.md](PRIVACY.md) for details.
+- **Desktop shortcut:** the "Create desktop shortcut" button at the bottom of the behaviour section in Settings, or the tray menu item. Creates `PulseEye.lnk` with the app icon. Settings are not changed. See [PRIVACY.en.md](PRIVACY.en.md) for details.
 
 ## Build from source
 
@@ -190,21 +194,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps
 
 It publishes a `win-x64` self-contained build to `publish/`, creates the portable archive `PulseEye-<version>-win-x64.zip` and the installer `PulseEye-Setup-<version>.exe` in `dist/` and writes `dist/SHA256SUMS.txt`. The folders `publish/`, `dist/`, `bin/`, `obj/` and `.uitest/` are excluded from Git.
 
-Third-party components: .NET, [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), [PresentMon](https://github.com/GameTechDev/PresentMon), [PawnIO](https://github.com/namazso/PawnIO). The complete license list is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); PresentMon and PawnIO texts ship in the `Resources` folder.
+Third-party components: .NET, [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), [PresentMon](https://github.com/GameTechDev/PresentMon), [PawnIO](https://github.com/namazso/PawnIO). The complete license list is in [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md); PresentMon and PawnIO texts ship in the `Resources` folder.
 
 ## Documentation
 
-- [CHANGELOG.md](CHANGELOG.md) — version history.
+- [CHANGELOG.en.md](CHANGELOG.en.md) — version history.
 - [RELEASE_NOTES.md](RELEASE_NOTES.md) — text for the current GitHub Release.
 - [docs/RELEASE_NOTES_TEMPLATE.md](docs/RELEASE_NOTES_TEMPLATE.md) — release notes template with an English summary.
 - [scripts/check-distribution-manifests.ps1](scripts/check-distribution-manifests.ps1) — checks the `winget` and `Scoop` manifests against the published `SHA256SUMS.txt`.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — build, tests, code style and PR rules.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — code of conduct.
-- [SECURITY.md](SECURITY.md) — security model and vulnerability reporting.
-- [PRIVACY.md](PRIVACY.md) — what the program reads and stores locally.
-- [RISKS.md](RISKS.md) — risks and limitations.
-- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — third-party components and licenses.
-- [CODE_SIGNING.md](CODE_SIGNING.md) and [docs/SIGNING_AND_DISTRIBUTION.md](docs/SIGNING_AND_DISTRIBUTION.md) — code signing, `winget` and `Scoop`.
+- [SECURITY.en.md](SECURITY.en.md) — security model and vulnerability reporting.
+- [PRIVACY.en.md](PRIVACY.en.md) — what the program reads and stores locally.
+- [RISKS.en.md](RISKS.en.md) — risks and limitations.
+- [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md) — third-party components and licenses.
+- [CODE_SIGNING.en.md](CODE_SIGNING.en.md) and [docs/SIGNING_AND_DISTRIBUTION.en.md](docs/SIGNING_AND_DISTRIBUTION.en.md) — code signing, `winget` and `Scoop`.
+- [docs/audits/2026-12-28-audit.md](docs/audits/2026-12-28-audit.md) — independent audit and fix status.
+
+The Russian originals of these documents sit next to the English files (for example [CHANGELOG.md](CHANGELOG.md)).
 
 ## Contributors
 
