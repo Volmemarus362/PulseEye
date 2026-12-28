@@ -4,7 +4,7 @@
 
 Документ описывает, как выпустить подписанный релиз PulseEye и опубликовать его в менеджерах пакетов. Все внешние шаги (регистрация в SignPath, PR в `microsoft/winget-pkgs` и `ScoopInstaller/Extras`) выполняет владелец аккаунта: подготовленные в репозитории манифесты сами никуда не отправляются.
 
-**Статус на версию 4.0.3.** Релиз опубликован; манифесты `winget/` и `scoop/pulseeye.json` сверены с `SHA256SUMS.txt` из опубликованного релиза (установщик `f4d8fa72…aaf47`, zip `93e766f9…3dd4`), но во внешние репозитории ещё не отправлялись. Цифровая подпись не настроена: её подключает владелец после одобрения SignPath. Не используйте хеши из локальной папки `dist/` — локальная пересборка меняет контрольные суммы.
+**Статус на версию 4.0.4.** Релиз опубликован; манифесты `winget/` и `scoop/pulseeye.json` сверены с `SHA256SUMS.txt` из опубликованного релиза (установщик `3edf7a6f…15a86`, zip `12f30d1f…d163`), но во внешние репозитории ещё не отправлялись. Цифровая подпись не настроена: её подключает владелец после одобрения SignPath. Не используйте хеши из локальной папки `dist/` — локальная пересборка меняет контрольные суммы.
 
 ## 1. Бесплатная подпись кода (SignPath Foundation)
 
@@ -29,13 +29,13 @@ PulseEye распространяется под MIT, поэтому проек�
 
 ## 2. winget
 
-Манифесты лежат в `winget/` (версия 4.0.3):
+Манифесты лежат в `winget/` (версия 4.0.4):
 
 - `Volmemarus362.PulseEye.yaml` — версия;
 - `Volmemarus362.PulseEye.installer.yaml` — тип `inno`, `Scope: user`, `UpgradeBehavior: install`, `ProductCode`, URL установщика и его SHA-256;
 - `Volmemarus362.PulseEye.locale.en-US.yaml` и `...locale.ru-RU.yaml` — описания.
 
-Проверка манифестов: `winget validate .\winget\` (для 4.0.3 выполнена успешно), а также скрипт из раздела 4.
+Проверка манифестов: `winget validate .\winget\` (для 4.0.4 выполнена успешно), а также скрипт из раздела 4.
 
 ### Как обновить после нового релиза
 
@@ -46,7 +46,7 @@ PulseEye распространяется под MIT, поэтому проек�
 
 ## 3. Scoop
 
-`scoop/pulseeye.json` версии 4.0.3 указывает на zip-ассет релиза, хранит `hash` из опубликованного `SHA256SUMS.txt`, `extract_dir: PulseEye-<версия>-win-x64`, ярлык `PulseEye.exe`. `checkver: github` и `autoupdate` уже настроены: при новом релизе версия берётся из GitHub, url — из шаблона `v$version/PulseEye-$version-win-x64.zip`, хеш — из `$baseurl/SHA256SUMS.txt`.
+`scoop/pulseeye.json` версии 4.0.4 указывает на zip-ассет релиза, хранит `hash` из опубликованного `SHA256SUMS.txt`, `extract_dir: PulseEye-<версия>-win-x64`, ярлык `PulseEye.exe`. `checkver: github` и `autoupdate` уже настроены: при новом релизе версия берётся из GitHub, url — из шаблона `v$version/PulseEye-$version-win-x64.zip`, хеш — из `$baseurl/SHA256SUMS.txt`.
 
 Варианты публикации (выбирает владелец): собственный bucket (создать репозиторий bucket и положить манифест в `bucket/pulseeye.json`) или PR в [ScoopInstaller/Extras](https://github.com/ScoopInstaller/Extras) с учётом их критериев. На машине релиза Scoop не установлен, поэтому локально проверяется только сверка полей скриптом из раздела 4; установку `scoop install pulseeye` можно проверить после публикации bucket/PR.
 
@@ -54,7 +54,7 @@ PulseEye распространяется под MIT, поэтому проек�
 
 ```powershell
 # 1) скачать суммы из опубликованного релиза (не из dist\)
-Invoke-WebRequest https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.3/SHA256SUMS.txt -OutFile .\sums.txt
+Invoke-WebRequest https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.4/SHA256SUMS.txt -OutFile .\sums.txt
 # 2) сверить winget и Scoop с версией из PulseEye.csproj и с этими суммами
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-distribution-manifests.ps1 -SumsPath .\sums.txt
 ```
@@ -65,4 +65,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-distribution
 
 `.github/workflows/release.yml` берёт текст релиза из `RELEASE_NOTES.md` и требует, чтобы первая строка содержала версию. Шаблон для следующих релизов — [docs/RELEASE_NOTES_TEMPLATE.md](RELEASE_NOTES_TEMPLATE.md): русский заголовок и вступление, затем короткий блок `## Summary (EN)`, затем остальные разделы.
 
-Уже опубликованные релизы задним числом не переписываются; `RELEASE_NOTES.md` версии 4.0.3 остаётся как есть. В новых текстах не упоминается прежнее имя продукта.
+Уже опубликованные релизы задним числом не переписываются; `RELEASE_NOTES.md` версии 4.0.4 остаётся как есть. В новых текстах не упоминается прежнее имя продукта.
