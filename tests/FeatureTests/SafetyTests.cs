@@ -24,8 +24,10 @@ internal static class SafetyTests
         T.Run(Settings);
         T.Run(Legacy);
         T.Run(FanSupervisor);
+        T.Run(FanReviewFixes);
         T.Run(ElevatedTask);
         T.Run(TrustedChecks);
+        T.Run(ZoneMark);
         T.Run(PipeTrust);
         T.Run(Updates);
         T.Run(UpdateHardening);
@@ -101,6 +103,34 @@ internal static class SafetyTests
             T.Check(reloaded.Language == "en", "settings: the saved change is read back");
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { } }
+
+        // PIN веб-панели не должен попадать в диагностический отпечаток и журнал.
+        var secret = new AppSettings { WebPanelEnabled = true, WebPanelPort = 9845, WebPanelToken = "135790" };
+        string fingerprint = SettingsService.Fingerprint(secret);
+        T.Check(!fingerprint.Contains("135790") && fingerprint.Contains("web=True:9845"),
+            "diagnostics: fingerprint reports web panel state without its PIN");
+
+        // Изолированный экземпляр (PULSEEYE_DATA_DIR) пишет диагностику в свой каталог,
+        // а не в общий %LOCALAPPDATA%\PulseEye\settings.log.
+        string isoRoot = Path.Combine(Path.GetTempPath(), "pulseeye-iso-" + Guid.NewGuid().ToString("N"));
+        string? previousDataDir = Environment.GetEnvironmentVariable("PULSEEYE_DATA_DIR");
+        string marker = "iso-log-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Directory.CreateDirectory(isoRoot);
+            Environment.SetEnvironmentVariable("PULSEEYE_DATA_DIR", isoRoot);
+            SettingsService.Note(marker);
+            string isoLog = Path.Combine(isoRoot, "settings.log");
+            string mainLog = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseEye", "settings.log");
+            bool inMain = File.Exists(mainLog) && File.ReadAllText(mainLog).Contains(marker);
+            T.Check(File.Exists(isoLog) && File.ReadAllText(isoLog).Contains(marker) && !inMain,
+                "diagnostics: isolated PULSEEYE_DATA_DIR receives settings.log records");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PULSEEYE_DATA_DIR", previousDataDir);
+            try { Directory.Delete(isoRoot, recursive: true); } catch { }
+        }
 
         // Штамп сохранения важнее времени изменения файла: копирование, синхронизация и
         // переустановка меняют mtime, и старый профиль в Roaming мог «перебить» свежий
@@ -313,6 +343,27 @@ internal static class SafetyTests
         public void Dispose() { }
     }
 
+    private sealed class TestFanHardware : IFanHardware
+    {
+        public object SyncRoot { get; } = new();
+        public IReadOnlyList<IHardware> Hardware { get; } = Array.Empty<IHardware>();
+        public void UpdateAll() { }
+    }
+
+    private sealed class TestFanControl : IControl
+    {
+        public int DefaultCalls, SoftwareWrites;
+        public float Last;
+        public ControlMode ControlMode { get; private set; }
+        public Identifier Identifier => default!;
+        public float MaxSoftwareValue => 100;
+        public float MinSoftwareValue => 0;
+        public ISensor Sensor => null!;
+        public float SoftwareValue { get; private set; }
+        public void SetDefault() { DefaultCalls++; ControlMode = ControlMode.Default; }
+        public void SetSoftware(float value) { SoftwareWrites++; Last = value; SoftwareValue = value; ControlMode = ControlMode.Software; }
+    }
+
     private static void FanSupervisor()
     {
         var now = new DateTime(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
@@ -397,6 +448,163 @@ internal static class SafetyTests
         int calls = fan.Calls.Count;
         sv.Step(new GpuFanInputs(true, 40, null, 70));
         T.Check(calls == 1 && fan.Calls[^1] == "fan 60", "fan: hysteresis ignores small changes and follows large ones");
+    }
+
+    /// <summary>Регрессии находок ревью 4.0.4 A1, A2, A3, A8, A10 — против настоящих классов проекта.</summary>
+    private static void FanReviewFixes()
+    {
+        var now = new DateTime(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+        var cool = new GpuFanInputs(true, 50, 60, 55);
+
+        // A2: первая ручная команда проверяет температуру до любой записи.
+        var fan = new FakeFan();
+        var sv = new GpuFanSupervisor(fan, () => false, _ => default, () => now);
+        T.Check(!sv.SetPolicy(new GpuFanPolicy("manual", 40, MaxTempC: 80), cool with { GpuTempC = 85 }).Ok
+            && fan.Calls.Count == 0 && sv.Mode == "auto",
+            "A2: the first manual command at 85°C is refused without a write");
+        T.Check(!sv.SetPolicy(new GpuFanPolicy("manual", 40, MaxTempC: 80), cool with { GpuTempC = 80 }, waitForHelper: true).Ok
+            && fan.Calls.Count == 0,
+            "A2: the limit boundary is refused, including profile/autostart entry");
+        T.Check(!sv.SetPolicy(new GpuFanPolicy("manual", 40, MaxTempC: 80), cool with { NvmlOk = false }).Ok
+            && fan.Calls.Count == 0,
+            "A2: a lost GPU sensor refuses manual mode without a write");
+        T.Check(sv.SetPolicy(new GpuFanPolicy("manual", 40, MaxTempC: 80), cool).Ok && fan.Calls[^1] == "fan 40",
+            "A2: below the limit manual is applied");
+        T.Check(!sv.SetPolicy(new GpuFanPolicy("manual", 50, MaxTempC: 80), cool with { GpuTempC = 85 }).Ok
+            && fan.Calls[^1] == "auto" && sv.Mode == "auto",
+            "A2: an already occupied channel is returned to Auto");
+
+        // A1: облегчённый тик доводит реальные показания NVML до супервизора.
+        uint temp = 50;
+        using var sensor = FakeNvml(() => temp, out _, 0, 0);
+        fan = new FakeFan();
+        sv = new GpuFanSupervisor(fan, () => false, _ => default, () => now);
+        using var monitor = new MonitorService(sensor, sv);
+        T.Check(sv.SetPolicy(new GpuFanPolicy("manual", 40, MaxTempC: 80), new GpuFanInputs(true, 50, null, null)).Ok,
+            "A1: setup applies manual mode");
+        monitor.PotatoMode = true;
+        temp = 85;
+        for (int i = 0; i < 12; i++) monitor.Tick();
+        T.Check(sv.Mode == "auto" && fan.Calls.Count(c => c == "auto") == 1,
+            "A1: Potato ticks feed the real GPU temperature and return control to the firmware");
+
+        // A3: лёгкий снимок сохраняет исходный лимит мощности.
+        using var sensor3 = FakeNvml(() => 50, out _, 160000, 200000);
+        using var monitor3 = new MonitorService(sensor3, new GpuFanSupervisor(new FakeFan(), () => false, _ => default));
+        monitor3.PotatoMode = true;
+        monitor3.Tick();
+        T.Check(monitor3.Latest.GpuPowerLimitW == 160 && monitor3.Latest.GpuPowerDefaultW == 200
+            && MonitorService.CurrentPowerLimitPercent(monitor3.Latest) == 80,
+            "A3: the light snapshot keeps the original power limit (160 W of 200 W)");
+
+        // A5: ручная команда без подтверждения проверяется по фактическому лимиту при следующем чтении.
+        uint a5LimitMw = 180000, a5DefaultMw = 200000;
+        var a5Api = new NvmlSensor.NvmlApi
+        {
+            Shutdown = () => 0,
+            GetTemperature = (IntPtr d, int s, out uint t) => { t = 50; return 0; },
+            GetUtilization = (IntPtr d, out NvmlSensor.Utilization u) => { u = default; return 0; },
+            GetPowerUsage = (IntPtr d, out uint p) => { p = 0; return 0; },
+            GetMemoryInfo = (IntPtr d, out NvmlSensor.MemoryInfo m) => { m = default; return 0; },
+            GetPowerLimit = (IntPtr d, out uint lim) => { lim = a5LimitMw; return 0; },
+            GetPowerDefaultLimit = (IntPtr d, out uint lim) => { lim = a5DefaultMw; return 0; },
+            SetPowerLimit = (IntPtr d, uint mw) => NvmlSensor.NoPermission,
+        };
+        using var a5Sensor = new NvmlSensor(a5Api, new IntPtr(1));
+        var a5DeniedFan = new FakeFan { Admin = false };
+        var a5Supervisor = new GpuFanSupervisor(a5DeniedFan, () => true, _ => new GpuHelperReply(true, null, "timeout"));
+        using var a5Monitor = new MonitorService(a5Sensor, a5Supervisor);
+        int a5Confirmed = 0;
+        a5Monitor.ManualPowerLimitConfirmed += () => a5Confirmed++;
+        a5Monitor.PotatoMode = true;
+        var a5Manual = a5Monitor.SetGpuPowerLimitPercentAsync(100).GetAwaiter().GetResult();
+        T.Check(!a5Manual.Ok && a5Manual.Unconfirmed && a5Manual.AppliedPercent == 200,
+            "A5: a manual command sent to the helper without a reply is marked unconfirmed");
+        a5Monitor.Tick();
+        T.Check(a5Confirmed == 0, "A5: the old limit does not confirm the pending manual change");
+        a5LimitMw = 200000;
+        a5Monitor.Tick();
+        T.Check(a5Confirmed == 1, "A5: the next reading of the applied limit confirms the manual change");
+        a5Monitor.Tick();
+        T.Check(a5Confirmed == 1, "A5: a confirmed manual change is reported only once");
+        a5LimitMw = 140000;
+        a5Monitor.Tick();
+        var a5Auto = a5Monitor.SetGpuPowerLimitPercentAsync(70, waitForHelper: true).GetAwaiter().GetResult();
+        T.Check(!a5Auto.Ok && a5Auto.Unconfirmed, "A5: an unconfirmed profile command is still marked unknown");
+        a5LimitMw = 140000;
+        a5Monitor.Tick();
+        T.Check(a5Confirmed == 1, "A5: an automatic profile command does not count as a manual change");
+
+        // A10: без пути возврата Auto обе команды отказывают до записи.
+        int manualWrites = 0;
+        var api = new NvmlSensor.NvmlApi
+        {
+            Shutdown = () => 0,
+            GetTemperature = (IntPtr d, int s, out uint t) => { t = 50; return 0; },
+            GetUtilization = (IntPtr d, out NvmlSensor.Utilization u) => { u = default; return 0; },
+            GetPowerUsage = (IntPtr d, out uint p) => { p = 0; return 0; },
+            GetNumFans = (IntPtr d, out uint n) => { n = 1; return 0; },
+            GetMinMaxFanSpeed = (IntPtr d, out uint lo, out uint hi) => { lo = 0; hi = 100; return 0; },
+            SetFanSpeedV2 = (IntPtr d, uint f, uint s) => { manualWrites++; return 0; },
+        };
+        using var sensor10 = new NvmlSensor(api, new IntPtr(1));
+        var capability = sensor10.GetFanControlCapability();
+        T.Check(!capability.Supported, "A10: capability is false when the Auto return API is missing");
+        T.Check(!sensor10.SetFanManual(40).Ok && !sensor10.SetFanAuto().Ok && manualWrites == 0,
+            "A10: manual and Auto both refuse before any write without a return path");
+
+        // A8: пропавший канал не считается возвращённым; после появления SetDefault подтверждает Auto.
+        var control = new TestFanControl();
+        var binding = new FanChannelBinding
+        {
+            Info = new FanDeviceInfo
+            {
+                Id = "gpu/fan/0", Name = "GPU Fan", Available = true, SupportsSoftwareControl = true,
+                MinPercent = 0, MaxPercent = 100,
+            },
+            Control = control,
+        };
+        IReadOnlyList<FanChannelBinding> scanned = new List<FanChannelBinding> { binding };
+        bool scanFails = false;
+        var hardware = new TestFanHardware();
+        var controller = new FanHardwareController(hardware, null,
+            () => scanFails ? throw new InvalidOperationException("scan failed") : scanned);
+        T.Check(controller.ApplyTargets(new[] { new FanTarget { Channel = binding.Info.Id, Percent = 45 } }).Ok
+            && control.SoftwareWrites == 1, "A8: setup applies 45% manually");
+        scanned = Array.Empty<FanChannelBinding>();
+        controller.Refresh();
+        T.Check(!controller.SetAuto(null).Ok && controller.IsRestorePending && control.DefaultCalls == 0,
+            "A8: a vanished owned channel keeps restore pending and SetAuto fails");
+        scanFails = true;
+        controller.Refresh();
+        T.Check(controller.IsRestorePending && control.DefaultCalls == 0,
+            "A8: a scan error does not confirm the return to Auto");
+        scanFails = false;
+        scanned = new List<FanChannelBinding> { binding };
+        System.Threading.Thread.Sleep(1100);
+        controller.Refresh();
+        T.Check(control.DefaultCalls == 1 && !controller.IsRestorePending,
+            "A8: the channel is back and SetDefault confirms the return to Auto");
+    }
+
+    private static NvmlSensor FakeNvml(Func<uint> tempC, out Func<int> manualWrites, uint powerLimitMw, uint powerDefaultMw,
+        Func<uint, int>? setPowerLimit = null)
+    {
+        int writes = 0;
+        var api = new NvmlSensor.NvmlApi
+        {
+            Shutdown = () => 0,
+            GetTemperature = (IntPtr d, int s, out uint t) => { t = tempC(); return 0; },
+            GetUtilization = (IntPtr d, out NvmlSensor.Utilization u) => { u = default; return 0; },
+            GetPowerUsage = (IntPtr d, out uint p) => { p = 0; return 0; },
+            GetMemoryInfo = (IntPtr d, out NvmlSensor.MemoryInfo m) => { m = default; return 0; },
+            GetPowerLimit = (IntPtr d, out uint lim) => { lim = powerLimitMw; return 0; },
+            GetPowerDefaultLimit = (IntPtr d, out uint lim) => { lim = powerDefaultMw; return 0; },
+            SetFanSpeedV2 = (IntPtr d, uint f, uint s) => { writes++; return 0; },
+            SetPowerLimit = setPowerLimit == null ? null : (IntPtr d, uint mw) => setPowerLimit(mw),
+        };
+        manualWrites = () => writes;
+        return new NvmlSensor(api, new IntPtr(1));
     }
 
     private static void ElevatedTask()
@@ -542,6 +750,41 @@ internal static class SafetyTests
         public void UpdateAll() { }
     }
 
+    private static void ZoneMark()
+    {
+        // A9: снимаем метку Интернета только с собственных PulseEye.exe/PulseEye.dll в корне
+        // приложения; чужие файлы и вложенные подпапки не трогаем.
+        string root = Path.Combine(Path.GetTempPath(), "pulseeye-zone-" + Guid.NewGuid().ToString("N"));
+        bool HasZone(string path)
+        {
+            try { return File.Exists(path + ":Zone.Identifier") && File.ReadAllText(path + ":Zone.Identifier").Length > 0; }
+            catch { return false; }
+        }
+        void Mark(string path)
+        {
+            File.WriteAllText(path, "x");
+            File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+        }
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "nested"));
+            string ownExe = Path.Combine(root, "PulseEye.exe");
+            string ownDll = Path.Combine(root, "PulseEye.dll");
+            string foreign = Path.Combine(root, "foreign.dll");
+            string nestedExe = Path.Combine(root, "nested", "PulseEye.exe");
+            Mark(ownExe);
+            Mark(ownDll);
+            Mark(foreign);
+            Mark(nestedExe);
+            int removed = ZoneUnblocker.TryClearOwnFiles(root, new[] { "PulseEye.exe", "PulseEye.dll" });
+            T.Check(removed == 2 && !HasZone(ownExe) && !HasZone(ownDll),
+                "zone: own top-level binaries lose the internet mark");
+            T.Check(HasZone(foreign) && HasZone(nestedExe),
+                "zone: foreign files and nested subfolders keep their Zone.Identifier");
+        }
+        finally { try { Directory.Delete(root, recursive: true); } catch { } }
+    }
+
     private static void PipeTrust()
     {
         uint self = (uint)Environment.ProcessId;
@@ -656,6 +899,32 @@ internal static class SafetyTests
             T.Check(new PowerPlanJournal(dir).GpuPowerLimit == null, "power: once the card confirms the limit, it is forgotten");
             gp.Evaluate(Card(180, "cs2"), cfg);
             T.Check(New().Evaluate(Card(200), cfg) == null && new PowerPlanJournal(dir).GpuPowerLimit == null, "power: after a reboot the card's own limit is left alone");
+
+            // A5: ручная команда сообщает профилю об изменении только при успехе.
+            // Отказ оставляет журнал и возврат лимита после игры; успех снимает журнал.
+            gp = New();
+            T.Check(gp.Evaluate(Card(180, "cs2"), cfg)?.SetGpuPowerLimitPercent == 70, "A5: the profile limit is applied before a manual attempt");
+            var reading = new GpuReading { PowerDefaultW = 200, PowerLimitW = 180 };
+            var refused = new GpuFanSupervisor(FakeNvml(() => 50, out _, 180000, 200000), () => false, _ => new GpuHelperReply());
+            var refusedResult = refused.SetPowerLimitPercent(100, reading);
+            if (refusedResult.Ok) gp.NotifyManualUiChange(powerLimit: true);
+            T.Check(!refusedResult.Ok && new PowerPlanJournal(dir).GpuPowerLimit != null, "A5: a refused manual command keeps the restore journal");
+            now = now.AddSeconds(10);
+            T.Check(gp.Evaluate(Card(140), cfg)?.SetGpuPowerLimitPercent == 90, "A5: after a refusal the profile still restores the card's limit");
+
+            gp = New();
+            gp.Evaluate(Card(180, "cs2"), cfg);
+            uint written = 0;
+            using var acceptedSensor = FakeNvml(() => 50, out _, 180000, 200000, mw => { written = mw; return 0; });
+            var accepted = new GpuFanSupervisor(acceptedSensor, () => false, _ => new GpuHelperReply());
+            var acceptedResult = accepted.SetPowerLimitPercent(100, reading);
+            if (acceptedResult.Ok) gp.NotifyManualUiChange(powerLimit: true);
+            T.Check(acceptedResult.Ok && written == 200000 && new PowerPlanJournal(dir).GpuPowerLimit == null,
+                "A5: a successful manual command clears the restore journal");
+            now = now.AddSeconds(10);
+            var exitAfterManual = gp.Evaluate(Card(200), cfg);
+            T.Check(exitAfterManual?.SetGpuPowerLimitPercent == null && exitAfterManual?.RestoreStockPowerLimit != true,
+                "A5: after a successful manual change the game exit does not restore the old limit");
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
 
@@ -709,6 +978,114 @@ internal static class SafetyTests
             T.Check(!File.Exists(journalPath), "plan: a corrupted journal is dropped");
         }
         finally { if (Directory.Exists(planDir)) Directory.Delete(planDir, recursive: true); }
+
+        // A6: сбой записи журнала останавливает изменение, старая запись не портится,
+        // а незавершённое восстановление находится в запасном каталоге после переезда настроек.
+        string a6Dir = Path.Combine(Path.GetTempPath(), "PulseEye-a6-" + Guid.NewGuid().ToString("N"));
+        string a6Root = Path.Combine(Path.GetTempPath(), "PulseEye-a6-settings-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(a6Dir);
+            Guid a6Balanced = WindowsPowerPlanSwitcher.Balanced, a6High = WindowsPowerPlanSwitcher.HighPerformance;
+            var a6PlanCfg = new AppSettings { GameProfilesEnabled = true, GameProfiles = new() { new GameProfileConfig { MatchProcess = "cs2", WindowsPowerPlan = "high_performance" } } };
+            var a6Game = new SensorSnapshot { FpsOk = true, Fps = 100, FpsLabel = "cs2" };
+            DateTime a6Now = new(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+            string a6PlanPath = Path.Combine(a6Dir, "power-plan.restore");
+            string a6LimitPath = Path.Combine(a6Dir, "gpu-power-limit.restore");
+            var a6Power = new FakePowerPlans { Active = a6Balanced };
+            using (new FileStream(a6PlanPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            {
+                var a6Svc = new GameProfileService(a6Power, TimeSpan.FromSeconds(5), () => a6Now, journal: new PowerPlanJournal(a6Dir));
+                var a6Act = a6Svc.Evaluate(a6Game, a6PlanCfg);
+                T.Check(a6Act?.SetPowerPlan == null && a6Power.Active == a6Balanced && !a6Svc.Warning.IsEmpty,
+                    "A6: a journal write failure stops the power plan change");
+            }
+            var a6LimitCfg = new AppSettings { GameProfilesEnabled = true, GameProfiles = new() { new GameProfileConfig { MatchProcess = "cs2", GpuPowerLimitPercent = 70 } } };
+            using (new FileStream(a6LimitPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            {
+                var a6LimitSvc = new GameProfileService(new NoPowerPlans(), TimeSpan.FromSeconds(5), () => a6Now, journal: new PowerPlanJournal(a6Dir));
+                var a6LimitAct = a6LimitSvc.Evaluate(new SensorSnapshot { FpsOk = true, Fps = 100, FpsLabel = "cs2", GpuPowerDefaultW = 200, GpuPowerLimitW = 180 }, a6LimitCfg);
+                T.Check(a6LimitAct?.SetGpuPowerLimitPercent == null && !a6LimitSvc.Warning.IsEmpty,
+                    "A6: a journal write failure stops the GPU power limit change");
+            }
+            string a6Old = a6Balanced.ToString("D") + "|" + a6High.ToString("D");
+            File.WriteAllText(a6PlanPath, a6Old);
+            using (new FileStream(a6PlanPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                T.Check(!new PowerPlanJournal(a6Dir).Remember(a6Balanced, WindowsPowerPlanSwitcher.UltimatePerformance),
+                    "A6: a failed journal write is reported");
+            }
+            T.Check(File.ReadAllText(a6PlanPath) == a6Old, "A6: a failed write leaves the previous journal intact");
+            File.WriteAllText(a6PlanPath + ".999.tmp", "garbage");
+            File.WriteAllText(a6LimitPath, "not-a-percent");
+            a6Power.Active = a6High;
+            T.Check(new PowerPlanJournal(a6Dir).RecoverAfterCrash(a6Power) && a6Power.Active == a6Balanced,
+                "A6: a complete journal is recovered and temp files are ignored");
+            T.Check(new PowerPlanJournal(a6Dir).GpuPowerLimit == null, "A6: an incomplete limit journal does not trigger a false restore");
+
+            string a6Primary = Path.Combine(a6Root, "roaming"), a6Fallback = Path.Combine(a6Root, "portable");
+            Directory.CreateDirectory(a6Primary);
+            Directory.CreateDirectory(a6Fallback);
+            File.WriteAllText(Path.Combine(a6Primary, "settings.json"), """{"Language":"de","SavedAtUtc":"2026-01-01T10:00:00Z"}""");
+            File.WriteAllText(Path.Combine(a6Fallback, "settings.json"), """{"Language":"ja","SavedAtUtc":"2026-01-01T12:00:00Z"}""");
+            var a6Store = new SettingsService(new[] { a6Primary, a6Fallback });
+            var a6LoadedSettings = a6Store.Load();
+            T.Check(a6Store.DirectoryPath == a6Fallback, "A6: the settings directory is the folder actually used");
+            string a6FallbackPlan = Path.Combine(a6Fallback, "power-plan.restore");
+            File.WriteAllText(a6FallbackPlan, a6Old);
+            File.WriteAllText(Path.Combine(a6Fallback, "gpu-power-limit.restore"), "90");
+            T.Check(a6Store.TryUsePrimary(a6LoadedSettings) && a6Store.DirectoryPath == a6Primary,
+                "A6: after consolidation the settings folder changes");
+            a6Power.Active = a6High;
+            var a6Recover = new GameProfileService(a6Power, TimeSpan.FromSeconds(5), () => a6Now,
+                journal: new PowerPlanJournal(a6Store.DirectoryPath, a6Store.SaveDirectories));
+            T.Check(a6Power.Active == a6Balanced, "A6: a plan journal in the previous settings folder is found after a folder change");
+            T.Check(!File.Exists(a6FallbackPlan), "A6: the recovered journal is removed from the previous folder");
+            T.Check(a6Recover.Evaluate(new SensorSnapshot { GpuPowerDefaultW = 200, GpuPowerLimitW = 160 }, a6LimitCfg)?.SetGpuPowerLimitPercent == 90,
+                "A6: a GPU limit journal in the previous settings folder is found after a folder change");
+        }
+        finally
+        {
+            try { Directory.Delete(a6Dir, recursive: true); } catch { }
+            try { Directory.Delete(a6Root, recursive: true); } catch { }
+        }
+
+        // A7: кандидат общей игры ждёт непрерывного наблюдения; разрыв или смена игры начинают отсчёт заново.
+        string a7Dir = Path.Combine(Path.GetTempPath(), "PulseEye-a7-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var a7Cfg = new AppSettings { GameProfilesEnabled = true, GameProfiles = new() { new GameProfileConfig { MatchProcess = "*", FanMode = "game" } } };
+            SensorSnapshot A7Game(string name = "cs2") => new() { FpsOk = true, Fps = 100, FpsLabel = name };
+            DateTime a7Clock = new(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+            GameProfileService A7Svc() => new(new NoPowerPlans(), TimeSpan.FromSeconds(5), () => a7Clock, looksLikeGame: _ => true,
+                journal: new PowerPlanJournal(a7Dir));
+            var a7Svc = A7Svc();
+            T.Check(a7Svc.Evaluate(A7Game(), a7Cfg) == null, "A7: a generic profile waits for continuous observation");
+            a7Clock = a7Clock.AddSeconds(3);
+            T.Check(a7Svc.Evaluate(A7Game(), a7Cfg) == null, "A7: three seconds are not enough");
+            a7Clock = a7Clock.AddSeconds(1);
+            T.Check(a7Svc.Evaluate(A7Game(), a7Cfg)?.SetFanMode == "game", "A7: four continuous seconds admit the generic profile");
+
+            a7Clock = a7Clock.AddSeconds(10);
+            var a7Break = A7Svc();
+            T.Check(a7Break.Evaluate(A7Game(), a7Cfg) == null, "A7: a new game wait starts from zero");
+            a7Clock = a7Clock.AddSeconds(3);
+            T.Check(a7Break.Evaluate(A7Game(), a7Cfg) == null, "A7: the candidate is still waiting");
+            T.Check(a7Break.Evaluate(new SensorSnapshot { FpsOk = false }, a7Cfg) == null, "A7: an observation gap does not admit the profile");
+            a7Clock = a7Clock.AddSeconds(1);
+            T.Check(a7Break.Evaluate(A7Game(), a7Cfg) == null, "A7: the wait restarts after an observation gap");
+            a7Clock = a7Clock.AddSeconds(4);
+            T.Check(a7Break.Evaluate(A7Game(), a7Cfg)?.SetFanMode == "game", "A7: the generic profile is admitted after a full new wait");
+
+            a7Clock = a7Clock.AddSeconds(10);
+            var a7Switch = A7Svc();
+            T.Check(a7Switch.Evaluate(A7Game(), a7Cfg) == null, "A7: switching test starts from zero");
+            a7Clock = a7Clock.AddSeconds(3);
+            T.Check(a7Switch.Evaluate(A7Game("witcher3"), a7Cfg) == null, "A7: changing the game never inherits the previous wait");
+            a7Clock = a7Clock.AddSeconds(4);
+            T.Check(a7Switch.Evaluate(A7Game("witcher3"), a7Cfg)?.SetFanMode == "game", "A7: the new game gets its own full wait");
+        }
+        finally { try { Directory.Delete(a7Dir, recursive: true); } catch { } }
     }
 
     private static void Texts()

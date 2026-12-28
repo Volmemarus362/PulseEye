@@ -26,7 +26,7 @@ This data is used for display in the widget, the Control Center, local reports, 
 - `%LOCALAPPDATA%\PulseEye\helper.log` — technical diagnostics of the sensor helper: startup, PawnIO installation, names of discovered sensors, PresentMon errors, and the temperature source. Screen content or typed text is not written to the log.
 - `%LOCALAPPDATA%\PulseEye\autostart.log` — diagnostics of creating the autostart entry or shortcut.
 - `%LOCALAPPDATA%\PulseEye\crash.log` and `crash.log.1` — timestamps and technical text of application errors (up to 256 KB each). It may contain file paths that include the Windows user name. The files are not sent anywhere.
-- `%LOCALAPPDATA%\PulseEye\shortcut.log`, `%TEMP%\PulseEye-settings.log`, `%TEMP%\PulseEye-helper.log` — diagnostics of the shortcut, settings, and helper.
+- `%LOCALAPPDATA%\PulseEye\shortcut.log`, `%LOCALAPPDATA%\PulseEye\settings.log`, `%TEMP%\PulseEye-settings.log`, `%TEMP%\PulseEye-helper.log` — diagnostics of the shortcut, settings, and helper. The web panel PIN is not written to these logs.
 - `%TEMP%\PulseEye\Updates` — downloaded update installers.
 - Task Scheduler task `PulseEyeSensorHelper` — only if you enabled launching the helper without UAC.
 - `session-reports.json` in the data directory — up to the last 20 game session reports: game name, time, duration, FPS, aggregated metrics, and names of background processes that loaded the CPU during freezes. The reports are saved automatically. They can be deleted with the "Clear History" button in the Control Center or together with the data directory. Graph history (up to 30 minutes by default) is kept only in RAM and disappears on exit.
@@ -35,6 +35,8 @@ This data is used for display in the widget, the Control Center, local reports, 
 - Desktop shortcut `PulseEye.lnk` — created by the installer or a button and restored on launch if it is missing or points to an old copy.
 
 PulseEye contains no advertising identifiers, API keys, or embedded credentials. The only secret is the random web panel PIN, which is generated on your computer.
+
+In PulseEye 4.0.4 and earlier, the web panel PIN could appear in `settings.log` (settings-save and exit records). If you have shared this log with anyone, change the PIN on the web panel tab in the Control Center.
 
 ## Network and third-party components
 
