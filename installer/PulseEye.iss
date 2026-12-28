@@ -1,7 +1,7 @@
 ; Inno Setup 6 — установщик PulseEye для Windows 10/11 x64.
-; Сборка: ISCC.exe /DMyAppVersion=4.0.3 installer\PulseEye.iss (публикация должна уже лежать в publish\)
+; Сборка: ISCC.exe /DMyAppVersion=4.0.4 installer\PulseEye.iss (публикация должна уже лежать в publish\)
 #ifndef MyAppVersion
-#define MyAppVersion "4.0.3"
+#define MyAppVersion "4.0.4"
 #endif
 #define MyAppName "PulseEye"
 #define MyAppExeName "PulseEye.exe"
@@ -29,8 +29,9 @@ DefaultGroupName=PulseEye
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 AllowNoIcons=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousPrivileges=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -42,7 +43,12 @@ UninstallDisplayName={#MyAppName} {#MyAppVersion}
 LicenseFile=..\LICENSE
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
+; Фирменный мастер: те же страницы Inno, но с тёмной темой (adaptive) и иллюстрацией PulseEye.
+WizardStyle=modern dynamic
+WizardImageFile=wizard-large.png
+WizardImageFileDynamicDark=wizard-large.png
+WizardSmallImageFile=wizard-small.png
+WizardSmallImageFileDynamicDark=wizard-small.png
 ShowLanguageDialog=auto
 CloseApplications=yes
 RestartApplications=no
@@ -52,6 +58,28 @@ UsePreviousTasks=yes
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+; Тексты предупреждают, что только установка для всех (Program Files) разрешает повышенному помощнику
+; читать датчики платы/процессора и управлять кулерами и лимитом ГП.
+russian.WelcomeLabel2=Программа установит [name/ver] на ваш компьютер.%n%nЧтобы работали температуры ЦП/платы, FPS, кулер и лимит ГП, выберите установку для всех пользователей в Program Files. Режим «только для меня» — без прав администратора и без этих функций.
+english.WelcomeLabel2=This will install [name/ver] on your computer.%n%nFor CPU/motherboard temperatures, FPS, fan control and GPU power limits, choose the all-users install in Program Files. The "just me" mode needs no administrator rights and those features are unavailable.
+russian.PrivilegesRequiredOverrideTitle=Выбор режима установки
+russian.PrivilegesRequiredOverrideInstruction=Выберите режим установки PulseEye
+russian.PrivilegesRequiredOverrideText1=Установка для всех пользователей (в Program Files) требует прав администратора, но только в ней работают температуры ЦП и платы, FPS, управление вентиляторами и лимит ГП. Установка только для вас не требует прав администратора, но эти функции будут недоступны.
+russian.PrivilegesRequiredOverrideText2=Установка для всех пользователей (в Program Files) требует прав администратора, но только в ней работают температуры ЦП и платы, FPS, управление вентиляторами и лимит ГП. Установка только для вас не требует прав администратора, но эти функции будут недоступны.
+russian.PrivilegesRequiredOverrideAllUsers=Установить для &всех пользователей
+russian.PrivilegesRequiredOverrideAllUsersRecommended=Установить для &всех пользователей (рекомендуется)
+russian.PrivilegesRequiredOverrideCurrentUser=Установить только для &меня
+russian.PrivilegesRequiredOverrideCurrentUserRecommended=Установить только для &меня (рекомендуется)
+english.PrivilegesRequiredOverrideTitle=Select Setup Install Mode
+english.PrivilegesRequiredOverrideInstruction=Select install mode for [name]
+english.PrivilegesRequiredOverrideText1=An all-users install into Program Files requires administrator rights, and only it supports CPU/motherboard temperatures, FPS, fan control and GPU power limits. A just-me install needs no administrator rights, but those features will be unavailable.
+english.PrivilegesRequiredOverrideText2=An all-users install into Program Files requires administrator rights, and only it supports CPU/motherboard temperatures, FPS, fan control and GPU power limits. A just-me install needs no administrator rights, but those features will be unavailable.
+english.PrivilegesRequiredOverrideAllUsers=Install for &all users
+english.PrivilegesRequiredOverrideAllUsersRecommended=Install for &all users (recommended)
+english.PrivilegesRequiredOverrideCurrentUser=Install only for &me
+english.PrivilegesRequiredOverrideCurrentUserRecommended=Install only for &me (recommended)
 
 [CustomMessages]
 russian.AutostartTask=Запускать PulseEye вместе с Windows

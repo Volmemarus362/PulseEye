@@ -248,6 +248,7 @@ public partial class App : Application
                 monitor.TopProcessCount = _settings.TopProcessCount;
                 monitor.Network.Configure(_settings.PingTargetHost, _settings.PingEnabled);
                 monitor.Helper.StateChanged += OnHelperStateChanged;
+                monitor.Helper.AllowPawnIoInstall = _settings.PawnIoInstallAllowed;
                 monitor.Updated += OnMonitorUpdated;
                 monitor.Start();
                 _monitor = monitor;
@@ -559,6 +560,12 @@ public partial class App : Application
         SyncTaskbarStrip();
         _tray?.UpdateMetric(_monitor?.Latest ?? new SensorSnapshot(), _settings);
         UpdateHelperUi();
+        if (_monitor != null)
+        {
+            bool pawnIoChanged = _monitor.Helper.AllowPawnIoInstall != _settings.PawnIoInstallAllowed;
+            _monitor.Helper.AllowPawnIoInstall = _settings.PawnIoInstallAllowed;
+            if (pawnIoChanged && _monitor.Helper.IsActive) _ = RestartHelperAsync();
+        }
         TryAutoStartHelper();
     }
 
@@ -711,6 +718,20 @@ public partial class App : Application
         try
         {
             await helper.ToggleAsync();
+        }
+        catch { }
+        UpdateHelperUi();
+    }
+
+    private async Task RestartHelperAsync()
+    {
+        if (_monitor == null) return;
+        var helper = _monitor.Helper;
+        try
+        {
+            await helper.StopAsync();
+            for (int i = 0; i < 100 && helper.IsActive; i++) await Task.Delay(100);
+            await helper.StartAsync();
         }
         catch { }
         UpdateHelperUi();

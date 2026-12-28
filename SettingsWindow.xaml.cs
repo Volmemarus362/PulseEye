@@ -81,6 +81,7 @@ public partial class SettingsWindow : Window
             CompactCheck.IsChecked = _settings.Compact;
             HideTongueCheck.IsChecked = _settings.HideTongueEnabled;
             if (ShowHidCheck != null) ShowHidCheck.IsChecked = _settings.ShowHidBattery;
+            PawnIoCheck.IsChecked = _settings.PawnIoInstallAllowed;
             AutoStartCheck.IsChecked = AutoStartService.IsEnabled();
             UpdatePollButtons();
             UpdateLanguageButtons();
@@ -686,6 +687,28 @@ public partial class SettingsWindow : Window
 
     private void HelperButton_Click(object sender, RoutedEventArgs e) => _onRequestHelper();
 
+    /// <summary>Согласие на установку драйвера PawnIO спрашивается один раз, при включении флажка.</summary>
+    private void PawnIo_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || PawnIoCheck == null) return;
+        bool want = PawnIoCheck.IsChecked == true;
+        if (want && !_settings.PawnIoInstallAllowed)
+        {
+            var answer = MessageBox.Show(Window.GetWindow(this),
+                Loc.T("Установить драйвер PawnIO для температур ЦП и платы? Он ставится официальным PawnIO_setup.exe (подпись namazso.eu, SHA-256 закреплён); потребуются права администратора."),
+                Loc.T("PulseEye — Настройки"), MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes)
+            {
+                _loading = true;
+                PawnIoCheck.IsChecked = false;
+                _loading = false;
+                return;
+            }
+        }
+        _settings.PawnIoInstallAllowed = want;
+        _onChanged();
+    }
+
     /// <summary>Синхронизирует переключатели после изменения настроек из трея.</summary>
     /// <summary>Сочетание клавиш настраивается, поэтому подпись показывает действующее, а не заводское.</summary>
     private void UpdateClickThroughLabel() =>
@@ -771,6 +794,7 @@ public partial class SettingsWindow : Window
             DisksTitleText.Text = Loc.T("НАКОПИТЕЛИ · ЧТО ПОКАЗЫВАТЬ");
             HelperTitleText.Text = Loc.T("ПОМОЩНИК ДАТЧИКОВ");
             HelperInfoText.Text = Loc.T("Это сам PulseEye, запущенный отдельно с правами администратора. Без этих прав Windows не отдаёт температуру процессора, платы и SSD, а также FPS в играх. Нажмите кнопку — подтвердите запрос UAC, и показатели появятся.");
+            PawnIoCheck.Content = Loc.T("Устанавливать драйвер PawnIO для температур ЦП и платы");
             SetHelperState(_helperState.Text, _helperState.Active, _helperState.Busy);
             UpdateHidStatus();
             UpdateFormatButtons();

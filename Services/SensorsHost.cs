@@ -73,6 +73,7 @@ public static class SensorsHost
                 Log("отказ: повышенный помощник запущен из незащищённой папки: " + Environment.ProcessPath);
                 return 6;
             }
+            bool installPawnIo = Environment.GetCommandLineArgs().Any(a => string.Equals(a, HelperProtocol.InstallPawnIoArgument, StringComparison.OrdinalIgnoreCase));
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             using var pipe = CreatePipe();
             try
@@ -91,7 +92,7 @@ public static class SensorsHost
             // Каналы команд вентиляторов и лимита мощности принимают команды только с этим секретом.
             string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             writer.Send(new SensorPayload { Handshake = true, Auth = secret });
-            EnsurePawnIo();
+            EnsurePawnIo(installPawnIo);
             using var hardware = new HardwareSensors();
             using var fps = new FpsTracker();
             using var fanHost = new FanHelperHost(hardware, Log, auth: secret);
@@ -197,10 +198,11 @@ public static class SensorsHost
     }
 
     /// <summary>
-    /// LibreHardwareMonitor 0.9.6 читает датчики через драйвер PawnIO. Помощник уже работает с правами
-    /// администратора, поэтому при отсутствии драйвера молча устанавливает официальный PawnIO.
+    /// LibreHardwareMonitor 0.9.6 читает датчики через драйвер PawnIO. Помощник работает с правами
+    /// администратора и ставит официальный PawnIO только при явном согласии пользователя
+    /// (аргумент --install-pawnio), после проверки закреплённых SHA-256 и подписи установщика.
     /// </summary>
-    private static bool EnsurePawnIo()
+    private static bool EnsurePawnIo(bool installAllowed)
     {
         try
         {
@@ -208,6 +210,11 @@ public static class SensorsHost
             {
                 Log("PawnIO: драйвер уже установлен");
                 return true;
+            }
+            if (!installAllowed)
+            {
+                Log("PawnIO: драйвер не установлен, установка не разрешена пользователем");
+                return false;
             }
 
             string installer = Path.Combine(AppContext.BaseDirectory, "Resources", "PawnIO_setup.exe");
@@ -219,6 +226,11 @@ public static class SensorsHost
             if (!TrustedPath.IsProgramTamperProof(installer))
             {
                 Log("PawnIO: установщик в недоверенной папке — запуск запрещён: " + installer);
+                return false;
+            }
+            if (!PawnIoTrust.IsExpectedInstaller(installer))
+            {
+                Log("PawnIO: установщик не прошёл проверку SHA-256 и подписи — запуск запрещён: " + installer);
                 return false;
             }
 
@@ -274,15 +286,7 @@ public static class SensorsHost
 
     private static bool IsPawnIoInstalled()
     {
-        try
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\PawnIO");
-            return key != null;
-        }
-        catch
-        {
-            return false;
-        }
+        return PawnIoTrust.IsDriverInstalled();
     }
 }
 

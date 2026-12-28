@@ -464,8 +464,9 @@ internal static class SafetyTests
             try
             {
                 Environment.SetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE", null);
-                var start = typeof(HelperClient).GetMethod("StartProcess", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-                try { start?.Invoke(null, null); }
+                var start = typeof(HelperClient).GetMethod("StartProcess", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                var client = new HelperClient();
+                try { start?.Invoke(client, null); }
                 catch (System.Reflection.TargetInvocationException ex) { refused = ex.InnerException?.Message; }
             }
             finally { Environment.SetEnvironmentVariable("PULSEEYE_HELPER_NOELEVATE", saved); }
@@ -475,6 +476,29 @@ internal static class SafetyTests
             T.Check(!removed && message.ToString().Contains("Program Files"),
                 $"task: an unprotected copy cannot elevate even to remove the scheduled task [{message}]");
         }
+
+        // PawnIO: официальный установщик из репозитория проходит проверку SHA-256 и подписи, подменённый — нет.
+        string pawnIo = Path.Combine(AppContext.BaseDirectory, "Resources", "PawnIO_setup.exe");
+        T.Check(File.Exists(pawnIo) && PawnIoTrust.IsExpectedInstaller(pawnIo),
+            "pawnio: the bundled official installer matches the pinned SHA-256 and signature");
+        string missing = Path.Combine(Path.GetTempPath(), "pulseeye-missing-" + Guid.NewGuid().ToString("N") + ".exe");
+        T.Check(!PawnIoTrust.IsExpectedInstaller(null) && !PawnIoTrust.IsExpectedInstaller("")
+            && !PawnIoTrust.IsExpectedInstaller(missing), "pawnio: a missing or empty file is refused");
+        string tampered = Path.Combine(Path.GetTempPath(), "PawnIO_setup_tampered_" + Guid.NewGuid().ToString("N") + ".exe");
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(pawnIo);
+            bytes[bytes.Length / 2] ^= 0xFF;
+            File.WriteAllBytes(tampered, bytes);
+            T.Check(!PawnIoTrust.IsExpectedInstaller(tampered), "pawnio: a modified installer is refused");
+        }
+        finally { try { if (File.Exists(tampered)) File.Delete(tampered); } catch { } }
+
+        // Аргумент установки драйвера добавляется только при согласии и только если драйвера ещё нет.
+        T.Check(HelperClient.HelperArguments(allowPawnIoInstall: false, driverInstalled: false) == "--helper"
+            && HelperClient.HelperArguments(allowPawnIoInstall: true, driverInstalled: true) == "--helper"
+            && HelperClient.HelperArguments(allowPawnIoInstall: true, driverInstalled: false) == "--helper --install-pawnio",
+            "helper: PawnIO installation argument is passed only with explicit consent and when the driver is missing");
     }
 
     private static void Updates()
