@@ -4,7 +4,7 @@
 
 This document describes how to publish a signed PulseEye release and publish it to package managers. All external steps (registration with SignPath, PRs to `microsoft/winget-pkgs` and `ScoopInstaller/Extras`) are performed by the account owner: the manifests prepared in the repository are not sent anywhere by themselves.
 
-**Status as of version 4.0.3.** The release is published; the `winget/` and `scoop/pulseeye.json` manifests are verified against the `SHA256SUMS.txt` from the published release (installer `f4d8fa72…aaf47`, zip `93e766f9…3dd4`), but have not yet been sent to the external repositories. Code signing is not configured: the owner connects it after SignPath approval. Do not use hashes from the local `dist/` folder — a local rebuild changes the checksums.
+**Status as of version 4.0.4.** The release is published; the `winget/` and `scoop/pulseeye.json` manifests are verified against the `SHA256SUMS.txt` from the published release (installer `3edf7a6f…15a86`, zip `12f30d1f…d163`), but have not yet been sent to the external repositories. Code signing is not configured: the owner connects it after SignPath approval. Do not use hashes from the local `dist/` folder — a local rebuild changes the checksums.
 
 ## 1. Free code signing (SignPath Foundation)
 
@@ -29,13 +29,13 @@ PulseEye is distributed under MIT, so the project can obtain a free Authenticode
 
 ## 2. winget
 
-The manifests are in `winget/` (version 4.0.3):
+The manifests are in `winget/` (version 4.0.4):
 
 - `Volmemarus362.PulseEye.yaml` — version;
 - `Volmemarus362.PulseEye.installer.yaml` — type `inno`, `Scope: user`, `UpgradeBehavior: install`, `ProductCode`, installer URL, and its SHA-256;
 - `Volmemarus362.PulseEye.locale.en-US.yaml` and `...locale.ru-RU.yaml` — descriptions.
 
-Manifest check: `winget validate .\winget\` (succeeded for 4.0.3), and the script from section 4.
+Manifest check: `winget validate .\winget\` (succeeded for 4.0.4), and the script from section 4.
 
 ### How to update after a new release
 
@@ -46,7 +46,7 @@ Manifest check: `winget validate .\winget\` (succeeded for 4.0.3), and the scrip
 
 ## 3. Scoop
 
-`scoop/pulseeye.json` for version 4.0.3 points to the release zip asset, stores the `hash` from the published `SHA256SUMS.txt`, `extract_dir: PulseEye-<version>-win-x64`, and the `PulseEye.exe` shortcut. `checkver: github` and `autoupdate` are already configured: on a new release, the version comes from GitHub, the url from the template `v$version/PulseEye-$version-win-x64.zip`, and the hash from `$baseurl/SHA256SUMS.txt`.
+`scoop/pulseeye.json` for version 4.0.4 points to the release zip asset, stores the `hash` from the published `SHA256SUMS.txt`, `extract_dir: PulseEye-<version>-win-x64`, and the `PulseEye.exe` shortcut. `checkver: github` and `autoupdate` are already configured: on a new release, the version comes from GitHub, the url from the template `v$version/PulseEye-$version-win-x64.zip`, and the hash from `$baseurl/SHA256SUMS.txt`.
 
 Publication options (chosen by the owner): an own bucket (create a bucket repository and put the manifest in `bucket/pulseeye.json`) or a PR to [ScoopInstaller/Extras](https://github.com/ScoopInstaller/Extras) following their criteria. Scoop is not installed on the release machine, so locally only the field check with the script from section 4 is performed; `scoop install pulseeye` can be checked after the bucket/PR is published.
 
@@ -54,7 +54,7 @@ Publication options (chosen by the owner): an own bucket (create a bucket reposi
 
 ```powershell
 # 1) download the sums from the published release (not from dist\)
-Invoke-WebRequest https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.3/SHA256SUMS.txt -OutFile .\sums.txt
+Invoke-WebRequest https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.4/SHA256SUMS.txt -OutFile .\sums.txt
 # 2) verify winget and Scoop against the version from PulseEye.csproj and these sums
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-distribution-manifests.ps1 -SumsPath .\sums.txt
 ```
@@ -65,4 +65,4 @@ The expected result is `TOTAL: all checks passed` and exit code `0`. The script 
 
 `.github/workflows/release.yml` takes the release text from `RELEASE_NOTES.md` and requires the first line to contain the version. The template for future releases is [docs/RELEASE_NOTES_TEMPLATE.md](RELEASE_NOTES_TEMPLATE.md): Russian heading and introduction, then a short `## Summary (EN)` block, then the remaining sections.
 
-Already published releases are not rewritten retroactively; `RELEASE_NOTES.md` for version 4.0.3 remains as is. The previous product name is not mentioned in new texts.
+Already published releases are not rewritten retroactively; `RELEASE_NOTES.md` for version 4.0.4 remains as is. The previous product name is not mentioned in new texts.
