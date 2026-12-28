@@ -194,6 +194,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps
 
 - [CHANGELOG.md](CHANGELOG.md) — история версий.
 - [RELEASE_NOTES.md](RELEASE_NOTES.md) — текст для текущего GitHub Release.
+- [docs/RELEASE_NOTES_TEMPLATE.md](docs/RELEASE_NOTES_TEMPLATE.md) — шаблон заметок релиза с английской сводкой.
+- [scripts/check-distribution-manifests.ps1](scripts/check-distribution-manifests.ps1) — сверка манифестов `winget` и `Scoop` с опубликованным `SHA256SUMS.txt`.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — сборка, тесты, стиль кода и правила PR.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — кодекс поведения.
 - [SECURITY.md](SECURITY.md) — модель безопасности и сообщение об уязвимостях.
