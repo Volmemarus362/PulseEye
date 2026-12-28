@@ -25,7 +25,14 @@ public sealed class MonitorService : IDisposable
     private int _tick;
     private volatile bool _stopped;
     private int _ticking;
-    private int _fanStepRunning;
+    private int _fanStepQueued;
+    private bool _starting;
+    private int _disposed;
+    private GpuFanInputs _pendingFanInputs;
+    private ProcessSnapshot? _processCache;
+    private long _processCacheAtMs;
+    private int _processCacheCount;
+    private const int ProcessRefreshMs = 1000;
     private readonly GpuFanSupervisor _fan;
     private readonly object _commandSync = new();
     private Task _commands = Task.CompletedTask;
@@ -56,15 +63,36 @@ public sealed class MonitorService : IDisposable
 
     public void Start()
     {
+        if (_stopped || _starting || _timer != null) return;
+        _starting = true;
         // Два коротких замера подряд, чтобы уже на первом кадре была реальная загрузка ЦП.
-        _cpu.Sample();
-        // Счётчику загрузки GPU тоже нужны два замера; без NVIDIA он — основной источник.
-        if (!_gpu.TryRead(out _)) _fallbackGpu.TryRead(out _);
-        Thread.Sleep(FallbackGpuSensor.MinSampleMs + 20);
-        PrimeOnce();
-        Latest = BuildSnapshot();
-        Updated?.Invoke(Latest);
-        _timer = new System.Threading.Timer(_ => Tick(), null, _intervalMs, _intervalMs);
+        // Всё это — в фоне: первичный замер с перечислением процессов не должен задерживать запуск окна.
+        _ = Task.Run(InitializeAndStart);
+    }
+
+    private async Task InitializeAndStart()
+    {
+        try
+        {
+            _cpu.Sample();
+            // Счётчику загрузки GPU тоже нужны два замера; без NVIDIA он — основной источник.
+            if (!_gpu.TryRead(out _)) _fallbackGpu.TryRead(out _);
+            await Task.Delay(FallbackGpuSensor.MinSampleMs + 20).ConfigureAwait(false);
+        }
+        catch { /* сбой первичного замера повторит таймер */ }
+        if (_stopped) return;
+        try
+        {
+            PrimeOnce();
+            var first = BuildSnapshot();
+            Latest = first;
+            Updated?.Invoke(first);
+        }
+        catch { }
+        if (_stopped) return;
+        var timer = new System.Threading.Timer(_ => Tick(), null, _intervalMs, _intervalMs);
+        _timer = timer;
+        if (_stopped) { try { timer.Dispose(); } catch { } }
     }
 
     /// <summary>Меняет частоту обновления датчиков на лету: 250, 500, 1000 или 2000 мс.</summary>
@@ -138,12 +166,18 @@ public sealed class MonitorService : IDisposable
     /// <summary>Сверка режима кулера после замера. В фоне и не более одной за раз, чтобы помощник не тормозил датчики.</summary>
     private void StepFan(GpuFanInputs inputs)
     {
-        if (Interlocked.CompareExchange(ref _fanStepRunning, 1, 0) != 0) return;
-        _ = Task.Run(() =>
+        if (_stopped) return;
+        lock (_commandSync) _pendingFanInputs = inputs;
+        if (Interlocked.CompareExchange(ref _fanStepQueued, 1, 0) != 0) return;
+        _ = EnqueueCommand(() =>
         {
-            try { if (!_stopped) _fan.Step(inputs); }
-            catch { /* сбой одной сверки не должен ронять мониторинг: следующий замер повторит её */ }
-            finally { Interlocked.Exchange(ref _fanStepRunning, 0); }
+            Interlocked.Exchange(ref _fanStepQueued, 0);
+            if (_stopped) return new FanCommandResult(true, LocText.Empty, null);
+            GpuFanInputs pending;
+            lock (_commandSync) pending = _pendingFanInputs;
+            // Сверка идёт в общей очереди с остальными командами кулеру: помощник не получает их параллельно.
+            _fan.Step(pending);
+            return new FanCommandResult(true, LocText.Empty, null);
         });
     }
 
@@ -152,7 +186,14 @@ public sealed class MonitorService : IDisposable
         _cpu.Sample();
         _memory.Sample();
         _gpu.TryRead(out _);
-        try { _processes.TakeSnapshot(Math.Max(1, TopProcessCount)); } catch { }
+        int top = Math.Max(1, TopProcessCount);
+        try
+        {
+            _processCache = _processes.TakeSnapshot(top);
+            _processCacheAtMs = Environment.TickCount64;
+            _processCacheCount = top;
+        }
+        catch { }
     }
 
     private void Tick()
@@ -335,7 +376,17 @@ public sealed class MonitorService : IDisposable
 
         try
         {
-            var ps = _processes.TakeSnapshot(Math.Max(1, TopProcessCount));
+            // Перечисление всех процессов — самый дорогой участок тика: при 250 мс его незачем
+            // повторять чаще раза в секунду. Между замерами используется последний список.
+            int top = Math.Max(1, TopProcessCount);
+            long now = Environment.TickCount64;
+            if (_processCache == null || _processCacheCount != top || now - _processCacheAtMs >= ProcessRefreshMs)
+            {
+                _processCache = _processes.TakeSnapshot(top);
+                _processCacheAtMs = now;
+                _processCacheCount = top;
+            }
+            var ps = _processCache;
             s.TopProcesses = ps.TopCpu;
             s.TopProcessesGpu = ps.TopGpu;
             s.TopProcessesRam = ps.TopRam;
@@ -573,17 +624,28 @@ public sealed class MonitorService : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         StopPolling();
-        // Сначала дожидаемся уже отданных команд (откат профиля игры при выходе), затем возвращаем кулер прошивке.
+        // Откат профиля игры и возврат кулера прошивке — это IPC с помощником (до пары секунд).
+        // Выполняем их на отдельном потоке, который держит процесс живым до завершения: поток
+        // интерфейса больше не ждёт IPC, а кулер и лимит мощности всё равно возвращаются штатно.
         Task pending;
         lock (_commandSync) pending = _commands;
-        try { pending.Wait(TimeSpan.FromSeconds(5)); } catch { }
-        try { _fan.Close(); } catch { }
-        _diskActivity.Dispose();
-        _gpu.Dispose();
-        _fallbackGpu.Dispose();
-        _network.Dispose();
-        _processes.Dispose();
-        _helper.Dispose();
+        var cleanup = new Thread(() =>
+        {
+            try { pending.Wait(TimeSpan.FromSeconds(5)); } catch { }
+            try { _fan.Close(); } catch { }
+            try { _diskActivity.Dispose(); } catch { }
+            try { _gpu.Dispose(); } catch { }
+            try { _fallbackGpu.Dispose(); } catch { }
+            try { _network.Dispose(); } catch { }
+            try { _processes.Dispose(); } catch { }
+            try { _helper.Dispose(); } catch { }
+        })
+        {
+            IsBackground = false,
+            Name = "PulseEye.MonitorDispose",
+        };
+        cleanup.Start();
     }
 }

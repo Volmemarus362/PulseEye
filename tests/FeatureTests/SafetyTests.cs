@@ -752,6 +752,35 @@ internal static class SafetyTests
                 && await Get("/obs") == HttpStatusCode.Unauthorized, "web: LAN access requires the PIN on every page");
             T.Check(await Get("/api/snapshot?token=123456") == HttpStatusCode.OK && await Get("/api/snapshot", token: "123456") == HttpStatusCode.OK, "web: PIN works in the address and in the header");
             T.Check(lan.PhoneAccessUrl.Contains("token=123456") && lan.ObsUrl.Contains("token=123456"), "web: phone and OBS links already contain the PIN");
+            // Адресная строка очищается от PIN: страница получает HttpOnly-cookie и работает без token в URL.
+            var jar = new System.Net.CookieContainer();
+            using (var browserHandler = new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = jar })
+            using (var browser = new HttpClient(browserHandler) { Timeout = TimeSpan.FromSeconds(5) })
+            {
+                using (var res = await browser.GetAsync(url + "/?token=123456&theme=horizon"))
+                {
+                    string setCookie = res.Headers.TryGetValues("Set-Cookie", out var values) ? string.Join(";", values) : "";
+                    T.Check(res.StatusCode == HttpStatusCode.Found && res.Headers.Location?.OriginalString == "/?theme=horizon",
+                        "web: a page link with PIN redirects to the address without it");
+                    T.Check(setCookie.Contains("pe_token=123456") && setCookie.Contains("HttpOnly") && setCookie.Contains("SameSite=Strict"),
+                        "web: the PIN becomes an HttpOnly SameSite cookie");
+                }
+                using (var page = await browser.GetAsync(url + "/?theme=horizon"))
+                {
+                    string html = await page.Content.ReadAsStringAsync();
+                    T.Check(page.StatusCode == HttpStatusCode.OK && html.Contains("new WebSocket") && !html.Contains("location.search"),
+                        "web: the page works by cookie and does not read the PIN from the address");
+                }
+                using (var api = await browser.GetAsync(url + "/api/snapshot"))
+                    T.Check(api.StatusCode == HttpStatusCode.OK, "web: API accepts the cookie");
+            }
+            using (var ws = new ClientWebSocket())
+            {
+                ws.Options.Cookies = new System.Net.CookieContainer();
+                ws.Options.Cookies.Add(new Uri($"http://127.0.0.1:{port}/"), new System.Net.Cookie("pe_token", "123456"));
+                await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/ws"), CancellationToken.None);
+                T.Check(ws.State == WebSocketState.Open, "web: WebSocket accepts the cookie");
+            }
             for (int i = 0; i < 10; i++) await Get("/api/snapshot?token=" + (200000 + i));
             T.Check(await Get("/api/snapshot?token=123456") == HttpStatusCode.TooManyRequests, "web: ten wrong PINs lock the address out");
             now = now.AddMinutes(6);

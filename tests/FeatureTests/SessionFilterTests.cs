@@ -10,6 +10,7 @@ internal static class SessionFilterTests
         T.Run(NonGamesRejected);
         T.Run(PathRules);
         T.Run(SessionIgnoring);
+        T.Run(SessionCacheTtl);
     }
 
     private static void RecognizedGames()
@@ -47,6 +48,39 @@ internal static class SessionFilterTests
             "session filter: a VPN in a Games folder stays a VPN");
         T.Check(!GameSessionDetector.IsLikelyGameName("unknown", null),
             "session filter: unknown exe without path is not a game");
+    }
+
+    /// <summary>Кэш допуска живёт ограниченное время: закрытая игра перестаёт считаться игрой.</summary>
+    private static void SessionCacheTtl()
+    {
+        long now = 1_000_000;
+        long savedTtl = GameSessionDetector.CacheTtlMs;
+        var savedNow = GameSessionDetector.NowMs;
+        try
+        {
+            GameSessionDetector.CacheTtlMs = 10_000;
+            GameSessionDetector.NowMs = () => now;
+            GameSessionDetector.ClearCache();
+            const string name = "PulseEyeCacheProbe";
+            GameSessionDetector.Cache[name] = (true, now + 10_000);
+            T.Check(GameSessionDetector.IsGameSessionApp(name + ".exe"),
+                "session cache: a fresh entry is used without a recheck");
+            now += 10_001;
+            T.Check(!GameSessionDetector.IsGameSessionApp(name),
+                "session cache: an expired entry is rechecked");
+            T.Check(GameSessionDetector.Cache.TryGetValue(name, out var entry) && !entry.IsGame && entry.ExpiresAtMs > now,
+                "session cache: the rechecked result gets a new deadline");
+            T.Check(GameSessionDetector.IsGameSessionApp("cs2"),
+                "session cache: a known game name is still recognized");
+            GameSessionDetector.ClearCache();
+            T.Check(GameSessionDetector.Cache.IsEmpty, "session cache: ClearCache empties the cache");
+        }
+        finally
+        {
+            GameSessionDetector.CacheTtlMs = savedTtl;
+            GameSessionDetector.NowMs = savedNow;
+            GameSessionDetector.ClearCache();
+        }
     }
 
     /// <summary>Отключение отслеживания: отчёты выбранных приложений исчезают и из памяти, и с диска.</summary>

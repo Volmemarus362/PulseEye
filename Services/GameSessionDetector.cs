@@ -13,7 +13,11 @@ namespace PulseEye.Services;
 /// </summary>
 public static class GameSessionDetector
 {
-    private static readonly ConcurrentDictionary<string, bool> Cache = new(StringComparer.OrdinalIgnoreCase);
+    // Результат зависит от живого процесса (путь exe, полноэкранное окно), поэтому запись живёт
+    // ограниченное время: иначе закрытая игра остаётся «игрой» до выхода из PulseEye.
+    internal static readonly ConcurrentDictionary<string, (bool IsGame, long ExpiresAtMs)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    internal static long CacheTtlMs = 10_000;
+    internal static Func<long> NowMs = static () => Environment.TickCount64;
 
     // Только исполняемые файлы самих игр, не лаунчеры и не античиты.
     private static readonly HashSet<string> KnownGames = new(StringComparer.OrdinalIgnoreCase)
@@ -113,32 +117,38 @@ public static class GameSessionDetector
     {
         string name = ExeName(app);
         if (name.Length == 0) return false;
-        return Cache.GetOrAdd(name, static key =>
+        long now = NowMs();
+        if (Cache.TryGetValue(name, out var cached) && cached.ExpiresAtMs > now) return cached.IsGame;
+        bool result = Classify(name);
+        Cache[name] = (result, now + CacheTtlMs);
+        return result;
+    }
+
+    private static bool Classify(string key)
+    {
+        try
         {
             string? path = null;
-            try
+            var procs = Process.GetProcessesByName(key);
+            bool full = false;
+            foreach (var proc in procs)
             {
-                var procs = Process.GetProcessesByName(key);
-                bool full = false;
-                foreach (var proc in procs)
+                try
                 {
-                    try
+                    if (path == null)
                     {
-                        if (path == null)
-                        {
-                            try { path = proc.MainModule?.FileName; } catch { }
-                        }
-                        if (IsForegroundFullscreen(proc)) full = true;
+                        try { path = proc.MainModule?.FileName; } catch { }
                     }
-                    catch { }
-                    finally { proc.Dispose(); }
-                    if (full) break;
+                    if (IsForegroundFullscreen(proc)) full = true;
                 }
-                if (IsLikelyGameName(key, path)) return true;
-                return full && !FpsTracker.IsKnownNonGame(key) && !ExtraNonGames.Contains(key) && !LooksLikeUtility(key);
+                catch { }
+                finally { proc.Dispose(); }
+                if (full) break;
             }
-            catch { return IsLikelyGameName(key, null); }
-        });
+            if (IsLikelyGameName(key, path)) return true;
+            return full && !FpsTracker.IsKnownNonGame(key) && !ExtraNonGames.Contains(key) && !LooksLikeUtility(key);
+        }
+        catch { return IsLikelyGameName(key, null); }
     }
 
     /// <summary>Для истории без процесса: строгий допуск по однозначно игровому имени/известному шаблону.</summary>
