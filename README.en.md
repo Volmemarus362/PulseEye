@@ -103,9 +103,11 @@ Get-FileHash .\PulseEye-Setup-4.0.4.exe -Algorithm SHA256
 Get-FileHash .\PulseEye-4.0.4-win-x64.zip -Algorithm SHA256
 ```
 
+**Code signing:** PulseEye uses the SignPath Foundation for code signing its releases — free Authenticode signing for open-source projects. Once the project is approved, released `PulseEye.exe` and the installer are signed through SignPath; builds 4.0.4 and earlier were released unsigned. See [CODE_SIGNING.en.md](CODE_SIGNING.en.md).
+
 ### First launch and the Windows warning
 
-The build is **not code-signed**, so Windows SmartScreen may warn once about launching the downloaded EXE. That warning is about the missing digital signature, not a malware detection.
+Builds 4.0.4 and earlier are **not code-signed**, so Windows SmartScreen may warn once about launching the downloaded EXE. That warning is about the missing digital signature, not a malware detection.
 
 - Make sure you downloaded the file from the official Releases section and that its SHA-256 matches `SHA256SUMS.txt`.
 - The installer is distributed without a paid digital signature, so SmartScreen may show an "Unknown publisher" warning. For the portable archive you can remove the internet mark before extracting: **Properties of the archive → Unblock → OK**, or `Unblock-File .\PulseEye-<version>-win-x64.zip`.

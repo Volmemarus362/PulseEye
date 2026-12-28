@@ -103,9 +103,11 @@ Get-FileHash .\PulseEye-Setup-4.0.4.exe -Algorithm SHA256
 Get-FileHash .\PulseEye-4.0.4-win-x64.zip -Algorithm SHA256
 ```
 
+**代码签名：** PulseEye 使用 SignPath Foundation 为发布版本进行代码签名——该基金会为开源项目提供免费的 Authenticode 签名。项目获批后，发布的 `PulseEye.exe` 和安装程序将通过 SignPath 签名；4.0.4 及更早版本未签名。参见 [CODE_SIGNING.en.md](CODE_SIGNING.en.md)。
+
 ### 首次启动与 Windows 警告
 
-当前构建**没有代码签名**，因此 Windows SmartScreen 可能在首次运行下载的 EXE 时发出一次警告。该警告针对缺少数字签名，并不代表检测到恶意软件。
+4.0.4 及更早版本的构建**没有代码签名**，因此 Windows SmartScreen 可能在首次运行下载的 EXE 时发出一次警告。该警告针对缺少数字签名，并不代表检测到恶意软件。
 
 - 请确认文件来自官方 Releases 页面，且 SHA-256 与 `SHA256SUMS.txt` 一致。
 - 安装程序没有付费数字签名，SmartScreen 可能显示「未知发布者」警告。便携压缩包可在解压前移除网络标记：**压缩包属性 → 解除锁定 → 确定**，或执行 `Unblock-File .\PulseEye-<version>-win-x64.zip`。
