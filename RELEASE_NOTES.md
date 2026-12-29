@@ -1,22 +1,25 @@
-# PulseEye 4.0.5 — безопасность кулеров и лимита ГП, надёжность профилей и диагностика
+# PulseEye 4.0.6 — UI/UX-исправления по ревью и демонстрационные скриншоты
 
 *English summary is at the end of this file.*
 
-PulseEye 4.0.5 — обновление по итогам внешнего ревью 4.0.4: исправления в управлении вентиляторами и лимитом мощности видеокарты, профилях игр, журнале восстановления и диагностике.
+PulseEye 4.0.6 — обновление, которое включает исправления интерфейса и UX по итогам UI/UX-ревью 4.0.4 (находки 1–14). Предыдущий релиз 4.0.5 вышел до слияния этих исправлений, поэтому в 4.0.6 они появляются впервые.
 
 ## Что изменилось
 
-- **Вентиляторы и лимит мощности ГП.** В облегчённом режиме (Potato) тик теперь передаёт реальную температуру NVML в супервизор вентиляторов. Первая ручная команда кулера проверяет температуру и доступность NVML до записи и при отказе возвращает Auto (включая вход через профиль); обе команды NVML проверяют наличие пути возврата в Auto до записи. Облегчённый снимок сохраняет исходный лимит мощности ГП. Пропавшие каналы кулеров не считаются возвращёнными в Auto и повторяются после появления, а также после ошибки сканирования.
-- **Профили игр и журнал восстановления.** Ручные изменения из интерфейса сообщаются профилю только после успешной команды; неподтверждённый лимит ГП подтверждается следующим фактическим чтением. Сбой записи журнала останавливает смену схемы питания и лимита; ошибки очистки и восстановления журнала проверяются и логируются. После разрыва наблюдения профиль заново отсчитывает задержку входа.
-- **Диагностика и приватность.** PIN веб-панели больше не попадает в отпечаток настроек и журнал выхода; шаблон обращения просит только отредактированные строки журнала вместо файла целиком. Изолированные экземпляры (`PULSEEYE_DATA_DIR`) пишут диагностику в собственный каталог; `PRIVACY.md` и `PRIVACY.en.md` обновлены.
-- **Инфраструктура.** Метка Интернета снимается только с `PulseEye.exe`/`PulseEye.dll`; `global.json` фиксирует SDK 9.0.321, CI и релиз печатают версию SDK.
+- **Вентиляторы и «Обзор».** Страницы «Обзор» и «Вентиляторы» различают подтверждённые `0 об/мин` и отсутствие датчика оборотов; крупное значение выводится одной строкой (`58% · 1740 об/мин` или `58% · —`), пояснение — в подсказке и нижней строке. Предупреждение о риске управления вентиляторами показывается один раз — в закреплённой карточке с кнопкой «Вернуть авто».
+- **Веб-панель и PIN.** Показанные PIN и QR-код скрываются при изменении состояния доступа или PIN; статус и флаги `ok` веб-панели отражают фактическое состояние.
+- **Сессии.** Сравнение A → B допускается только для двух сессий одной игры; для пустого списка отчётов показывается понятное сообщение.
+- **Графики и вкладки.** Увеличена высота графика, исправлен фокус вкладок при переключении с клавиатуры, убраны лишние `return` в обновлении сравнения.
+- **Редактор кривой вентилятора.** Клавиатурное редактирование вынесено в тестируемый `ApplyKey`: выбор точки, перемещение температур и оборотов, добавление и удаление точки; добавлены регрессионные проверки.
+- **Мелкие правки.** Длинные имена процессов больше не ломают строку (полное имя — в подсказке); текст в карточке режима «картошки» зависит от фактического состояния; удалён BOM из `Services/MonitorService.cs`; локализации во всех 10 языках обновлены.
+- **Документация.** Скриншоты и GIF перерисованы на демонстрационных данных (RTX 4080, Ryzen 7 7800X3D, 32 ГБ, вымышленные накопители, мышь, клавиатура и наушники с зарядом, процессы и сессии); в README добавлена пометка об этом, а прежние изображения удалены из истории Git.
 
 ## Проверка
 
-- Функциональные тесты: **888 пройдено, 0 провалено**.
-- UpdaterTests в офлайн-режиме (версия 4.0.5) — пройдены.
+- Функциональные тесты: **963 пройдено, 0 провалено** (включая новые `Review405Tests` и `UiReview405Tests`).
+- UpdaterTests в офлайн-режиме (версия 4.0.6) — пройдены.
 - Release-сборка без ошибок и предупреждений, установщик Inno Setup собран.
-- CI на pull request прошёл полностью (сборка, UpdaterTests, FeatureTests, упаковка).
+- CI на pull request #13 и #14 прошёл полностью (сборка, UpdaterTests, FeatureTests, упаковка).
 
 ## Важно до установки
 
@@ -24,26 +27,31 @@ PulseEye 4.0.5 — обновление по итогам внешнего ре�
 
 ## Файлы релиза
 
-- `PulseEye-Setup-4.0.5.exe` — установщик для Windows 10/11 x64 (рекомендуется; для повышенного помощника выберите установку для всех пользователей в `Program Files`).
-- `PulseEye-4.0.5-win-x64.zip` — портативная автономная сборка (распаковать всю папку; повышенный помощник датчиков в ней не запускается).
+- `PulseEye-Setup-4.0.6.exe` — установщик для Windows 10/11 x64 (рекомендуется; для повышенного помощника выберите установку для всех пользователей в `Program Files`).
+- `PulseEye-4.0.6-win-x64.zip` — портативная автономная сборка (распаковать всю папку; повышенный помощник датчиков в ней не запускается).
 - `SHA256SUMS.txt` — контрольные суммы обоих файлов.
 
-## English summary (4.0.5)
+## English summary (4.0.6)
 
-- **Fans and GPU power limit.** Potato-mode ticks pass the real NVML temperature to the fan supervisor again. The first manual fan command validates temperature and NVML availability before writing and returns to Auto when refused (including profile entry); both NVML commands check the return-to-Auto path before writing. Potato snapshots keep the original GPU power limit. Missing fan channels are not treated as returned to Auto and are retried after reappearing and after a scan error.
-- **Game profiles and recovery journal.** Manual UI changes are reported to the profile only after a successful command, and an unconfirmed GPU limit is confirmed by the next actual reading. A failed journal write stops power-plan and limit changes; journal cleanup and restore errors are checked and logged. After an observation gap the profile restarts its entry delay.
-- **Diagnostics and privacy.** The web panel PIN no longer appears in the settings fingerprint or the exit log; the bug report template asks only for sanitized log lines instead of the whole file. Isolated instances (`PULSEEYE_DATA_DIR`) write diagnostics to their own directory; `PRIVACY.md` and `PRIVACY.en.md` updated.
-- **Infrastructure.** Zone.Identifier is removed only from `PulseEye.exe`/`PulseEye.dll`; `global.json` pins SDK 9.0.321 and CI and the release print the SDK version.
+PulseEye 4.0.6 brings the UI/UX fixes from the 4.0.4 review (findings 1–14). The previous 4.0.5 release was published before these fixes were merged, so they first ship in 4.0.6.
+
+- **Fans and Overview.** The Overview and Fans pages distinguish a confirmed `0 RPM` from a missing tachometer; the large value is one line (`58% · 1740 RPM` or `58% · —`), with the explanation in the tooltip and bottom line. The fan-control risk warning is shown once, in the pinned card with the "Back to auto" button.
+- **Web panel and PIN.** A displayed PIN and QR code are hidden when the access state or PIN changes; the status and `ok` flags reflect the actual state.
+- **Sessions.** Comparison A → B is allowed only for two sessions of the same game; an empty report list shows a clear message.
+- **Charts and tabs.** The chart height is increased, keyboard focus between tabs is fixed, and redundant `return` statements in the comparison update are removed.
+- **Fan curve editor.** Keyboard editing is moved into the testable `ApplyKey`: point selection, temperature and RPM adjustments, point insertion and deletion; regression checks were added.
+- **Miscellaneous.** Long process names no longer break the row (the full name is in the tooltip); the "potato" mode card text depends on the actual state; the BOM is removed from `Services/MonitorService.cs`; all 10 localizations are updated.
+- **Documentation.** Screenshots and GIFs are redrawn with demo data (RTX 4080, Ryzen 7 7800X3D, 32 GB, fictional drives, mouse, keyboard and headphones with battery levels, processes and sessions); the READMEs note that, and the previous images are removed from Git history.
 
 ## Verification
 
-- Functional tests: **888 passed, 0 failed**.
-- UpdaterTests in offline mode (version 4.0.5) — passed.
+- Functional tests: **963 passed, 0 failed** (including the new `Review405Tests` and `UiReview405Tests`).
+- UpdaterTests in offline mode (version 4.0.6) — passed.
 - Release build with no errors or warnings, Inno Setup installer built.
-- CI on the pull request passed completely (build, UpdaterTests, FeatureTests, packaging).
+- CI on pull requests #13 and #14 passed completely (build, UpdaterTests, FeatureTests, packaging).
 
 ## Release files
 
-- `PulseEye-Setup-4.0.5.exe` — installer for Windows 10/11 x64 (recommended; choose the all-users installation into `Program Files` for the elevated helper).
-- `PulseEye-4.0.5-win-x64.zip` — portable self-contained build (extract the whole folder; the elevated sensor helper does not run in it).
+- `PulseEye-Setup-4.0.6.exe` — installer for Windows 10/11 x64 (recommended; choose the all-users installation into `Program Files` for the elevated helper).
+- `PulseEye-4.0.6-win-x64.zip` — portable self-contained build (extract the whole folder; the elevated sensor helper does not run in it).
 - `SHA256SUMS.txt` — checksums of both files.

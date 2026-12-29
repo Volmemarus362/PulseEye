@@ -1,17 +1,17 @@
 PackageIdentifier: Volmemarus362.PulseEye
-PackageVersion: 4.0.5
+PackageVersion: 4.0.6
 InstallerType: inno
 Scope: user
 UpgradeBehavior: install
 MinimumOSVersion: 10.0.17763.0
 ProductCode: '{4F8E1D42-7B19-4C0D-9A5E-2E6B8F31C7D4}_is1'
 AppsAndFeaturesEntries:
-  - DisplayName: PulseEye 4.0.5
+  - DisplayName: PulseEye 4.0.6
     Publisher: PulseEye
     ProductCode: '{4F8E1D42-7B19-4C0D-9A5E-2E6B8F31C7D4}_is1'
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.5/PulseEye-Setup-4.0.5.exe
+    InstallerUrl: https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.6/PulseEye-Setup-4.0.6.exe
     InstallerSha256: d8347424f79d40bf9df6245555562fda8fb77f7b1182826ace455a3301c01f8e
 ManifestType: installer
 ManifestVersion: 1.6.0
