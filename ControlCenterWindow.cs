@@ -5,6 +5,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -21,6 +22,9 @@ using Button = System.Windows.Controls.Button;
 using Path = System.IO.Path;
 
 namespace PulseEye;
+
+/// <summary>Тон строки фактического режима кулера: зелёный только у подтверждённого «Авто».</summary>
+internal enum FanStatusTone { Good, Info, Warning }
 
 /// <summary>Центр управления PulseEye: диагностика, история, процессы, отчёты, вентиляторы, веб-панель, профили игр и настройки.</summary>
 public sealed class ControlCenterWindow : Window
@@ -424,7 +428,6 @@ public sealed class ControlCenterWindow : Window
             BorderThickness = new Thickness(1), Background = Brushes.Transparent, Foreground = Muted,
         };
         btn.Template = NavButtonTemplate();
-        btn.FocusVisualStyle = null;
         int index = _pages.Count;
         btn.Click += (_, _) => SelectPage(index);
         _nav.Children.Add(btn);
@@ -536,7 +539,8 @@ public sealed class ControlCenterWindow : Window
         Set("gtemp", s.GpuTempOk ? $"{Fmt.N(s.GpuTemp)}°C" : s.GpuOk ? none : "—");
         Set("gram", s.GpuOk && s.GpuMemTotalMb > 0 ? Loc.Format("{0:0.0} / {1:0.0} ГБ", s.GpuMemUsedMb / 1024.0, s.GpuMemTotalMb / 1024.0) : s.GpuOk ? none : "—");
         Set("gpower", s.GpuOk ? (s.GpuPowerW > 0 ? Loc.Format("{0:0} Вт", s.GpuPowerW) : none) : "—");
-        Set("gfan", s.GpuOk ? (s.GpuFanCount > 0 ? $"{Fmt.N(s.GpuFanPercent)}% · {Fmt.N(s.GpuFanRpm)}" : none) : "—");
+        Set("gfan", s.GpuOk ? (s.GpuFanCount > 0 ? FanSpeedMainText(s.GpuFanPercent, s.GpuFanRpm, s.GpuFanRpmKnown) : none) : "—");
+        _values["gfan"].ToolTip = s.GpuOk && s.GpuFanCount > 0 && !s.GpuFanRpmKnown ? Loc.T("Датчик оборотов недоступен") : null;
         Set("ram", Loc.Format("{0:0}% · {1:0.0} ГБ", s.RamLoadPercent, s.RamUsedGb));
         Set("fps", s.FpsOk ? Fmt.N(s.Fps) : "—");
         Set("gclk", s.GpuOk && s.GpuClockGraphicsMhz > 0 ? Loc.Format("{0:0} МГц", s.GpuClockGraphicsMhz) : s.GpuOk ? none : "—");
@@ -587,22 +591,31 @@ public sealed class ControlCenterWindow : Window
 
     private FrameworkElement BuildCharts()
     {
-        var panel = new StackPanel();
-        panel.Children.Add(PageTitle("Графики и история", "Выберите показатель и отрезок времени. Все записанные данные можно сохранить в CSV."));
+        // Страница растягивается на высоту окна: график занимает всё свободное место,
+        // а не остаётся полосой фиксированной высоты с пустотой под ней.
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 240 });
+        var head = new StackPanel();
+        head.Children.Add(PageTitle("Графики и история", "Выберите показатель и отрезок времени. Все записанные данные можно сохранить в CSV."));
         var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
         bar.Children.Add(Labelled("Показатель:", _metricBox = Combo(240, Indexed("Нагрузка ЦП, %", "Температура ЦП, °C", "Занятость ОЗУ, %", "Нагрузка ГП, %", "Температура ГП, °C", "Частота ГП, МГц", "Мощность ГП, Вт", "Кулер ГП, %", "FPS", "Время кадра, мс", "Сеть, приём, Мбит/с", "Сеть, отдача, Мбит/с", "Пинг, мс"))));
         _metricBox.SelectedValue = _chartMetric;
         bar.Children.Add(Labelled("Отрезок:", _rangeBox = Combo(110, MinuteOptions(1, 5, 15, 30, 60, 120))));
         _rangeBox.SelectedValue = _chartMinutes;
         bar.Children.Add(Margin(MakeButton("Экспорт CSV…", (_, _) => _ = ExportCsvAsync()), 0, 0, 0, 8));
-        panel.Children.Add(bar);
+        head.Children.Add(bar);
+        root.Children.Add(head);
         _chartInfo = new TextBlock { Foreground = Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 8) };
-        panel.Children.Add(_chartInfo);
-        _chart = new MetricChart { Height = 380 };
-        panel.Children.Add(_chart);
+        Grid.SetRow(_chartInfo, 1);
+        root.Children.Add(_chartInfo);
+        _chart = new MetricChart { MinHeight = 240 };
+        Grid.SetRow(_chart, 2);
+        root.Children.Add(_chart);
         _metricBox.SelectionChanged += (_, _) => ChooseChart();
         _rangeBox.SelectionChanged += (_, _) => ChooseChart();
-        return panel;
+        return root;
     }
 
     private static StackPanel Labelled(string label, FrameworkElement input)
@@ -696,32 +709,40 @@ public sealed class ControlCenterWindow : Window
                 dc.DrawText(ft, new Point(padL - ft.Width - 8, yy - ft.Height / 2));
             }
             var start = _pts[0].Timestamp; var end = _pts[^1].Timestamp; double totalSec = Math.Max(1, (end - start).TotalSeconds);
-            for (int i = 0; i <= 4; i++)
+            // На узком графике (окно 620 DIP) пять подписей времени наезжают друг на друга — оставляем три.
+            int timeDivisions = w < 560 ? 2 : 4;
+            for (int i = 0; i <= timeDivisions; i++)
             {
-                var text = AxisTime(totalSec * i / 4.0, totalSec);
+                var text = AxisTime(totalSec * i / (double)timeDivisions, totalSec);
                 var ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 11, axisPen, dpi);
-                double xx = padL + (w - padL - padR) * i / 4.0;
+                double xx = padL + (w - padL - padR) * i / (double)timeDivisions;
                 dc.DrawText(ft, new Point(xx - ft.Width / 2, h - padB + 7));
             }
             var line = new StreamGeometry();
             var area = new StreamGeometry();
-            bool started = false;
             Point last = default;
             double baseY = h - padB;
             using (var g = line.Open()) using (var ag = area.Open())
             {
                 bool pen = false;
+                double runEndX = 0;
                 for (int i = 0; i < vals.Count; i++)
                 {
-                    if (!vals[i].HasValue) { pen = false; continue; }
+                    if (!vals[i].HasValue)
+                    {
+                        // Разрыв данных: закрываем заливку только этого участка и начинаем следующий
+                        // с новой фигуры — иначе через пропуск протягивалась бы ложная прямая и трапеция.
+                        if (pen) { ag.LineTo(new Point(runEndX, baseY), true, false); pen = false; }
+                        continue;
+                    }
                     double x = padL + (w - padL - padR) * (totalSec <= 0 ? 0 : (_pts[i].Timestamp - start).TotalSeconds / totalSec);
                     double y = padT + (1 - (vals[i]!.Value - lo) / (hi - lo)) * (h - padT - padB);
                     var p = new Point(x, y);
-                    if (!pen) { g.BeginFigure(p, false, false); if (!started) { ag.BeginFigure(new Point(x, baseY), true, true); ag.LineTo(p, true, false); started = true; } else { ag.LineTo(p, true, false); } pen = true; }
+                    if (!pen) { g.BeginFigure(p, false, false); ag.BeginFigure(new Point(x, baseY), true, true); ag.LineTo(p, true, false); pen = true; }
                     else { g.LineTo(p, true, true); ag.LineTo(p, true, true); }
-                    last = p;
+                    runEndX = x; last = p;
                 }
-                if (started) { ag.LineTo(new Point(last.X, baseY), true, false); }
+                if (pen) ag.LineTo(new Point(runEndX, baseY), true, false);
             }
             area.Freeze();
             Brush fill = new LinearGradientBrush(Color.FromArgb(110, 34, 211, 238), Color.FromArgb(0, 34, 211, 238), 90);
@@ -782,6 +803,7 @@ public sealed class ControlCenterWindow : Window
         for (int i = 0; i < cells.Length && i < ProcCols.Length; i++)
         {
             var tb = new TextBlock { Text = cells[i], Foreground = header ? Muted : Ink, FontSize = header ? 11 : 13, FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            if (!header) tb.ToolTip = cells[i];
             Grid.SetColumn(tb, i);
             g.Children.Add(tb);
         }
@@ -812,9 +834,10 @@ public sealed class ControlCenterWindow : Window
         foreach (var p in rows)
         {
             var name = string.IsNullOrWhiteSpace(p.DisplayName) ? p.Name : p.DisplayName;
+            bool sameName = rows.Count(r => (string.IsNullOrWhiteSpace(r.DisplayName) ? r.Name : r.DisplayName.Trim()) == name.Trim()) > 1;
             var g = RowGrid(new[]
             {
-                $"{name}  ·  {p.Name}.exe",
+                sameName ? $"{p.Name}.exe  ·  {name}" : $"{name}  ·  {p.Name}.exe",
                 $"{Fmt.N(p.CpuPercent, "0.0")}%",
                 SizeText(p.RamWorkingSetMb),
                 p.GpuPercent is double gp ? $"{Fmt.N(gp, "0.0")}%" : s.ProcessGpuAvailable ? "0%" : Loc.T("н/д"),
@@ -822,6 +845,7 @@ public sealed class ControlCenterWindow : Window
                 p.Pid.ToString(CultureInfo.InvariantCulture),
             }, false);
             var b = new Border { Child = g, Padding = new Thickness(6, 8, 18, 8), BorderBrush = Solid("#193049"), BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent };
+            b.ToolTip = Loc.Format("{0} · {1}.exe · PID {2}", name, p.Name, p.Pid);
             _procRows.Children.Add(b);
         }
         _procStatus.Text = Loc.Format("Обновлено в {0:HH:mm:ss}", s.Time) + (s.ProcessGpuAvailable ? "" : " · " + Loc.T("Windows не отдаёт нагрузку ГП по процессам"));
@@ -833,7 +857,9 @@ public sealed class ControlCenterWindow : Window
     // ───────────────────────── Reports & Autopsy & A/B Diff ─────────────────────────
     private ComboBox? _cmpBoxA, _cmpBoxB;
     private TextBlock? _cmpResult;
+    private Border? _cmpCard;
     private string _cmpSig = "", _reportsSig = "";
+    private Button? _endSessionButton, _exportMdButton, _exportJsonButton, _clearReportsButton;
     /// <summary>Выбранные для сравнения отчёты. null — пользователь ещё не выбирал, сравниваются две последние сессии.</summary>
     private string? _cmpIdA, _cmpIdB;
     private bool _fillingCmp;
@@ -843,22 +869,23 @@ public sealed class ControlCenterWindow : Window
         var panel = new DockPanel();
         var top = new StackPanel();
         top.Children.Add(PageTitle("Игровые сессии · Разбор фризов и сравнение A vs B", "Автоматические отчёты: средний FPS, 1% low, ботлнек GPU/CPU, причины статтеров (VRAM, троттлинг, фоновые процессы) и сравнение двух сессий."));
-        top.Children.Add(ButtonRow(0,
-            MakeButton("Завершить текущую сессию", (_, _) =>
+        _endSessionButton = MakeButton("Завершить текущую сессию", (_, _) =>
             {
                 var ended = _sessions.EndSession();
                 RefreshReports();
                 if (ended != null && ended.DurationSeconds < SessionAnalyzer.MinStoredSeconds)
                     MessageBox.Show(this, Loc.Format("Сессия короче {0} с, поэтому отчёт не сохранён.", (int)SessionAnalyzer.MinStoredSeconds), "PulseEye", MessageBoxButton.OK, MessageBoxImage.Information);
-            }),
-            MakeButton("Экспорт отчётов .md…", (_, _) => _ = ExportReportsAsync()),
-            MakeButton("Экспорт JSON…", (_, _) => _ = ExportReportsJsonAsync()),
-            MakeButton("Очистить историю", (_, _) =>
+            });
+        _exportMdButton = MakeButton("Экспорт отчётов .md…", (_, _) => _ = ExportReportsAsync());
+        _exportJsonButton = MakeButton("Экспорт JSON…", (_, _) => _ = ExportReportsJsonAsync());
+        _clearReportsButton = MakeButton("Очистить историю", (_, _) =>
             {
                 if (MessageBox.Show(this, Loc.T("Удалить сохранённые отчёты игровых сессий?"), "PulseEye", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 _sessions.ClearReports();
                 RefreshReports();
-            }),
+            });
+        top.Children.Add(ButtonRow(0,
+            _endSessionButton, _exportMdButton, _exportJsonButton, _clearReportsButton,
             MakeButton("Отслеживание сессий…", (_, _) => ShowSessionTrackingDialog())));
 
         // Панель сравнения A vs B (мини-CapFrameX)
@@ -877,6 +904,7 @@ public sealed class ControlCenterWindow : Window
         _cmpResult = new TextBlock { Foreground = Muted, FontSize = 12, Margin = new Thickness(0, 7, 0, 0), TextWrapping = TextWrapping.Wrap };
         csp.Children.Add(_cmpResult);
         cmpCard.Child = csp;
+        _cmpCard = cmpCard;
         top.Children.Add(cmpCard);
 
         _reportStatus = new TextBlock { Foreground = Muted, FontSize = 12, Margin = new Thickness(2, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
@@ -911,8 +939,11 @@ public sealed class ControlCenterWindow : Window
                     box.Items.Add(new ComboBoxItem { Content = $"{r.AppName} · {Fmt.DayTime(r.StartLocal)} ({Fmt.N(r.AvgFps)} FPS)", Tag = r.Id });
             }
             if (reps.Count < 2) return;
-            _cmpBoxA.SelectedValue = reps.Any(r => r.Id == _cmpIdA) ? _cmpIdA : reps[1].Id;
-            _cmpBoxB.SelectedValue = reps.Any(r => r.Id == _cmpIdB) ? _cmpIdB : reps[0].Id;
+            // По умолчанию сравниваем две последние сессии одной игры; если такой пары нет — вторую
+            // оставляем пустой и просим выбрать, а не подставляем чужую игру.
+            var (defA, defB) = SessionComparer.DefaultPair(reps);
+            _cmpBoxA.SelectedValue = reps.Any(r => r.Id == _cmpIdA) ? _cmpIdA : defA?.Id;
+            _cmpBoxB.SelectedValue = reps.Any(r => r.Id == _cmpIdB) ? _cmpIdB : defB?.Id;
         }
         finally { _fillingCmp = false; }
     }
@@ -921,13 +952,34 @@ public sealed class ControlCenterWindow : Window
     {
         if (_cmpResult == null) return;
         _cmpResult.Foreground = Muted;
-        if (reps.Count < 2) { _cmpResult.Text = Loc.T("Нужно минимум 2 сохранённые сессии, чтобы сравнить «до» и «после»."); return; }
-        var a = reps.FirstOrDefault(r => r.Id == _cmpBoxA?.SelectedValue as string);
-        var b = reps.FirstOrDefault(r => r.Id == _cmpBoxB?.SelectedValue as string);
-        if (a == null || b == null || a.Id == b.Id) { _cmpResult.Text = Loc.T("Выберите две разные сессии для сравнения."); return; }
-        var diff = SessionComparer.Compare(a, b);
-        _cmpResult.Text = $"{diff.BaselineLabel} → {diff.CandidateLabel}: {diff.Verdict}";
-        _cmpResult.Foreground = diff.AvgFpsDelta >= 1 ? Good : diff.AvgFpsDelta <= -1 ? Bad : Ink;
+        _cmpResult.Inlines.Clear();
+        if (reps.Count < 2)
+            _cmpResult.Text = Loc.Format("Нужно два сохранённых отчёта, чтобы сравнить «до» и «после». Сейчас: {0}.", reps.Count);
+        else if (_cmpBoxA?.SelectedValue is not string || _cmpBoxB?.SelectedValue is not string)
+            _cmpResult.Text = Loc.T("Выберите две сессии одной игры для честного сравнения.");
+        else
+        {
+            var a = reps.FirstOrDefault(r => r.Id == _cmpBoxA?.SelectedValue as string);
+            var b = reps.FirstOrDefault(r => r.Id == _cmpBoxB?.SelectedValue as string);
+            if (a == null || b == null || a.Id == b.Id) { _cmpResult.Text = Loc.T("Выберите две разные сессии для сравнения."); return; }
+            var diff = SessionComparer.Compare(a, b);
+            bool same = SessionComparer.SameApp(a, b);
+            _cmpResult.Inlines.Add(new Run($"{diff.BaselineLabel} → {diff.CandidateLabel}: ") { Foreground = same ? Muted : Ink });
+            var parts = SessionComparer.CompareParts(a, b);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (i > 0) _cmpResult.Inlines.Add(new Run(" · ") { Foreground = Muted });
+                _cmpResult.Inlines.Add(new Run(parts[i].Text)
+                {
+                    Foreground = !same ? Ink : parts[i].Tone switch
+                    {
+                        SessionVerdictTone.Better => Good,
+                        SessionVerdictTone.Worse => Bad,
+                        _ => Ink,
+                    },
+                });
+            }
+        }
     }
 
     private void RefreshReports()
@@ -939,8 +991,17 @@ public sealed class ControlCenterWindow : Window
             ? Loc.Format("Активная сессия: {0} · {1} · отчёт сохранится сам после выхода из игры.",
                 string.IsNullOrWhiteSpace(s.FpsLabel) ? Loc.T("игра") : s.FpsLabel,
                 s.FpsOk ? Loc.Format("сейчас {0:0} FPS", s.Fps) : Loc.T("кадров пока нет"))
-            : Loc.T("Активной игры сейчас нет. Запустите игру при работающем помощнике датчиков, и отчёт появится автоматически.");
-        _reportStatus.Text = active + "\n" + Loc.Format("Сохранено отчётов: {0}.", reps.Count);
+            : reps.Count == 0
+                ? Loc.T("Запустите игру с помощником датчиков. Первая сессия появится здесь.")
+                : Loc.T("Активной игры сейчас нет. Запустите игру при работающем помощнике датчиков, и отчёт появится автоматически.");
+        _reportStatus.Text = _sessions.HasActiveSession || reps.Count == 0 ? active : active + "\n" + Loc.Format("Сохранено отчётов: {0}.", reps.Count);
+        if (_endSessionButton != null) _endSessionButton.IsEnabled = _sessions.HasActiveSession;
+        bool hasReports = reps.Count > 0;
+        if (_exportMdButton != null) _exportMdButton.IsEnabled = hasReports;
+        if (_exportJsonButton != null) _exportJsonButton.IsEnabled = hasReports;
+        if (_clearReportsButton != null) _clearReportsButton.IsEnabled = hasReports;
+        // Сравнение имеет смысл только с двумя отчётами; без них карточку не показываем.
+        if (_cmpCard != null) _cmpCard.Visibility = reps.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
         if (_ignoredStatusText != null)
         {
             string ignoredList = string.Join(", ", _settings.IgnoredSessionApps);
@@ -960,10 +1021,7 @@ public sealed class ControlCenterWindow : Window
         _reportsSig = sig;
         _reportRows.Children.Clear();
         if (reps.Count == 0)
-        {
-            _reportRows.Children.Add(EmptyCard("Отчётов пока нет. Они сохраняются в папке данных PulseEye (session-reports.json)."));
             return;
-        }
         foreach (var r in reps.Take(MaxReportCards)) _reportRows.Children.Add(BuildReportCard(r));
         if (reps.Count > MaxReportCards)
             _reportRows.Children.Add(new TextBlock { Text = Loc.Format("Показаны последние {0} из {1}. Остальные есть в экспорте.", MaxReportCards, reps.Count), Foreground = Muted, FontSize = 12, Margin = new Thickness(4, 2, 0, 8) });
@@ -1099,26 +1157,74 @@ public sealed class ControlCenterWindow : Window
     private FanCurveEditor? _curveEditor;
     private WrapPanel? _powerLimitButtons;
     private bool _powerBusy;
+    private Button? _fanAutoButton, _curveResetButton;
+    /// <summary>Черновик пользовательской кривой: применяется только кнопкой «Применить режим».</summary>
+    private List<FanCurvePointDto>? _curveDraft;
+
+    /// <summary>Крупное значение карточек: одна строка «58% · 1740 об/мин» или «58% · —» без пояснения.</summary>
+    internal static string FanSpeedMainText(double percent, double rpm, bool rpmKnown)
+    {
+        string speed = rpmKnown ? Loc.Format("{0:0} об/мин", rpm) : "—";
+        return $"{Fmt.N(percent)}% · {speed}";
+    }
+
+    /// <summary>Подробный формат для карточки оборудования: «58% · 1740 об/мин»; неизвестные обороты — «58% · —» с пояснением.</summary>
+    internal static string FanSpeedText(double percent, double rpm, bool rpmKnown)
+    {
+        return FanSpeedMainText(percent, rpm, rpmKnown) + (rpmKnown ? "" : "\n" + Loc.T("Датчик оборотов недоступен"));
+    }
+
+    /// <summary>Текст и тон строки фактического режима. Зелёный — только при подтверждённом «Авто».</summary>
+    internal static (string Text, FanStatusTone Tone) FanStatusView(string mode, LocText status, GpuFanAutoState auto, bool overridden)
+    {
+        string profile = overridden ? "\n" + Loc.T("Режим временно задан профилем игры. После выхода вернётся ваш.") : "";
+        if (mode == "auto")
+        {
+            if (auto == GpuFanAutoState.Confirmed)
+                return (Loc.Format("Текущий режим: {0}", status) + profile, FanStatusTone.Good);
+            if (auto == GpuFanAutoState.Unconfirmed)
+                return (Loc.T("Возврат в Auto не подтверждён. Повторяем…") + "\n" + status + profile, FanStatusTone.Warning);
+            return (Loc.Format("Текущий режим: {0}", status) + profile, FanStatusTone.Info);
+        }
+        return (Loc.Format("Текущий режим: {0}", status) + profile, FanStatusTone.Info);
+    }
 
     private FrameworkElement BuildFans()
     {
+        // Фактический режим и возврат «Авто» закреплены над прокруткой: при 620 DIP кнопка
+        // остаётся видимой, даже если настройки ниже не помещаются на экран.
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var sticky = Card(new StackPanel());
+        sticky.Background = Solid("#211B13");
+        sticky.BorderBrush = Amber;
+        sticky.BorderThickness = new Thickness(1.5);
+        sticky.Margin = new Thickness(0, 0, 0, 8);
+        var stickySp = (StackPanel)sticky.Child;
+        stickySp.Children.Add(new TextBlock { Text = Loc.T("ВНИМАНИЕ: УПРАВЛЕНИЕ ВЕНТИЛЯТОРАМИ — НА ВАШ РИСК"), Foreground = Amber, FontSize = 12.5, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
+        stickySp.Children.Add(new TextBlock { Text = Loc.T("Изменение оборотов может привести к перегреву, шуму, нестабильной работе, ускоренному износу или повреждению оборудования. Не запускайте одновременно MSI Afterburner, FanControl и другие программы ручного управления теми же кулерами. При сбое верните режим «Авто». Ответственность за выбранные режимы и возможные последствия лежит на пользователе."), Foreground = Ink, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, LineHeight = 19, Margin = new Thickness(0, 6, 0, 0) });
+        var statusRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+        statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _fanStatusText = new TextBlock { Foreground = Cyan, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        Grid.SetColumn(_fanStatusText, 0);
+        statusRow.Children.Add(_fanStatusText);
+        _fanAutoButton = MakeButton("Вернуть авто", (_, _) => ReturnFanAuto());
+        _fanAutoButton.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_fanAutoButton, 1);
+        statusRow.Children.Add(_fanAutoButton);
+        stickySp.Children.Add(statusRow);
+        Grid.SetRow(sticky, 0);
+        root.Children.Add(sticky);
+
         var panel = new StackPanel();
-        panel.Children.Add(PageTitle("Вентиляторы и охлаждение", "Автоопределение каналов и безопасное управление: видеокарта — через NVML, плата и процессор — через LibreHardwareMonitor помощника. «Авто» всегда возвращает управление прошивке."));
-        var risk = Card(new StackPanel());
-        risk.Background = Solid("#211B13");
-        risk.BorderBrush = Amber;
-        risk.BorderThickness = new Thickness(1.5);
-        var rsp = (StackPanel)risk.Child;
-        rsp.Children.Add(new TextBlock { Text = Loc.T("ВНИМАНИЕ: УПРАВЛЕНИЕ ВЕНТИЛЯТОРАМИ — НА ВАШ РИСК"), Foreground = Amber, FontSize = 13, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
-        rsp.Children.Add(new TextBlock { Text = Loc.T("Изменение оборотов может привести к перегреву, шуму, нестабильной работе, ускоренному износу или повреждению оборудования. Не запускайте одновременно MSI Afterburner, FanControl и другие программы ручного управления теми же кулерами. При сбое верните режим «Авто». Ответственность за выбранные режимы и возможные последствия лежит на пользователе."), Foreground = Ink, FontSize = 13, TextWrapping = TextWrapping.Wrap, LineHeight = 21, Margin = new Thickness(0, 8, 0, 0) });
-        panel.Children.Add(risk);
+        panel.Children.Add(PageTitle("Вентиляторы и охлаждение", "Автоопределение каналов и безопасное управление: видеокарта — через NVML, плата и процессор — через LibreHardwareMonitor помощника. «Авто» возвращает управление прошивке, если драйвер это подтверждает."));
         var info = Card(new StackPanel());
         var isp = (StackPanel)info.Child;
         isp.Children.Add(Section("ДОСТУПНОЕ ОБОРУДОВАНИЕ"));
         _fanCapText = new TextBlock { Foreground = Ink, FontSize = 13, TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
         isp.Children.Add(_fanCapText);
-        _fanStatusText = new TextBlock { Foreground = Cyan, FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
-        isp.Children.Add(_fanStatusText);
         panel.Children.Add(info);
 
         var ctrl = Card(new StackPanel());
@@ -1140,18 +1246,27 @@ public sealed class ControlCenterWindow : Window
         sp.Children.Add(srcRow);
 
         // Интерактивный визуальный редактор кривой
-        sp.Children.Add(new TextBlock { Text = Loc.T("ВИЗУАЛЬНАЯ КРИВАЯ (перетаскивайте точки мышью · двойной клик — добавить · правая кнопка — удалить)"), FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 6) });
+        sp.Children.Add(new TextBlock { Text = Loc.T("ВИЗУАЛЬНАЯ КРИВАЯ (перетаскивайте точки мышью · двойной клик — добавить · правая кнопка — удалить · с клавиатуры: PageUp/PageDown — выбрать точку, ←/→ — температура, ↑/↓ — обороты, Insert — добавить, Delete — удалить)"), FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 6) });
         _curveStateText = new TextBlock { Foreground = Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
         sp.Children.Add(_curveStateText);
         _curveEditor = new FanCurveEditor();
         _curveEditor.SetPoints(_settings.CustomFanCurve);
         _curveEditor.CurveChanged += pts =>
         {
-            _settings.CustomFanCurve = pts;
-            SaveApply();
-            if (_settings.FanMode == "custom") ApplyFanPolicy();
+            // Правка точки — только черновик: ни настройки, ни команда кулеру не меняются до «Применить режим».
+            _curveDraft = pts.Select(p => new FanCurvePointDto { TempC = p.TempC, Percent = p.Percent }).ToList();
+            if ((_fanModeBox?.SelectedValue as string ?? _settings.FanMode) == "custom")
+                SetCurveState(Loc.T("Изменения не применены. Нажмите «Применить режим»."), true);
         };
         sp.Children.Add(_curveEditor);
+        _curveResetButton = MakeButton("Сбросить кривую к шаблону", (_, _) =>
+        {
+            if ((_fanModeBox?.SelectedValue as string ?? _settings.FanMode) != "custom") return;
+            _curveDraft = AppSettings.DefaultCustomFanCurve();
+            RefreshFanCurvePreview();
+            SetCurveState(Loc.T("Черновик сброшен к шаблону. Нажмите «Применить режим», чтобы сохранить его."), true);
+        });
+        sp.Children.Add(ButtonRow(0, _curveResetButton));
         var sliderRow = FormRow("Обороты вручную");
         _fanSlider = new Slider { Width = 280, Minimum = 30, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true, VerticalAlignment = VerticalAlignment.Center };
         _fanSliderText = new TextBlock { Foreground = Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), Width = 46 };
@@ -1176,7 +1291,7 @@ public sealed class ControlCenterWindow : Window
         _fanHysteresisBox = EditBox("fanHysteresis", Invariant(_settings.FanHysteresisC));
         hystRow.Children.Add(_fanHysteresisBox);
         sp.Children.Add(hystRow);
-        sp.Children.Add(ButtonRow(10, MakeButton("Применить режим", (_, _) => ApplyFanFromUi()), MakeButton("Вернуть авто", (_, _) => ReturnFanAuto())));
+        sp.Children.Add(ButtonRow(10, MakeButton("Применить режим", (_, _) => ApplyFanFromUi())));
         sp.Children.Add(Note("Кривые повышают обороты ступенями с гистерезисом. Режимы «Вручную» и «Максимум» действуют, пока вы не выберете другой. При выходе из PulseEye, потере связи с видеокартой, перегреве или ошибке команды управление сразу возвращается прошивке."));
         panel.Children.Add(ctrl);
 
@@ -1215,18 +1330,30 @@ public sealed class ControlCenterWindow : Window
             }))));
         hsp.Children.Add(Note("Заданные здесь обороты действуют, пока открыт Центр управления: при закрытии окна PulseEye возвращает каналы прошивке. Он не перехватывает каналы при запуске и не трогает чужие настройки, а датчики без управления показывает без ползунка."));
         panel.Children.Add(hw);
-        return Scroll(panel);
+        var scroller = Scroll(panel);
+        Grid.SetRow(scroller, 1);
+        root.Children.Add(scroller);
+        return root;
     }
 
     private static int ReadInt(TextBox? box, int fallback) =>
         double.TryParse(box?.Text?.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && Math.Abs(value) < 1_000_000
             ? (int)Math.Round(value) : fallback;
 
-    private void ApplyFanFromUi()
+    internal void ApplyFanFromUi()
     {
         if (_fanModeBox == null || _fanSlider == null || _fanTempSourceBox == null) return;
         _settings.FanMode = _fanModeBox.SelectedValue as string ?? "auto";
-        if (_settings.FanMode == "auto") _settings.CustomFanCurve = AppSettings.DefaultCustomFanCurve();
+        if (_settings.FanMode == "custom" && _curveDraft != null)
+        {
+            _settings.CustomFanCurve = _curveDraft;
+            _curveDraft = null;
+        }
+        else if (_settings.FanMode != "custom")
+        {
+            // Черновик не сохраняется при выборе другого режима; сохранённая кривая остаётся в настройках.
+            _curveDraft = null;
+        }
         _settings.FanTempSource = _fanTempSourceBox.SelectedValue as string ?? "gpu";
         _settings.FanManualPercent = (int)Math.Round(_fanSlider.Value);
         // Ввод не из допустимого диапазона исправляет Normalize, а поля затем показывают то, что действует на деле.
@@ -1239,10 +1366,12 @@ public sealed class ControlCenterWindow : Window
         ApplyFanPolicy();
     }
 
-    private void ReturnFanAuto()
+    internal void ReturnFanAuto()
     {
         _settings.FanMode = "auto";
-        _settings.CustomFanCurve = AppSettings.DefaultCustomFanCurve();
+        // Возврат в «Авто» не стирает сохранённую пользовательскую кривую: её точки пригодятся
+        // при следующем включении «Своей кривой». Несохранённый черновик отбрасываем.
+        _curveDraft = null;
         SaveApply();
         if (_fanModeBox != null) _fanModeBox.SelectedValue = "auto";
         RefreshFanCurvePreview();
@@ -1257,7 +1386,7 @@ public sealed class ControlCenterWindow : Window
     {
         if (_curveEditor == null) return;
         string mode = _fanModeBox?.SelectedValue as string ?? _settings.FanMode;
-        var custom = _settings.CustomFanCurve.Select(p => new FanCurvePoint(p.TempC, p.Percent));
+        var custom = (_curveDraft ?? _settings.CustomFanCurve).Select(p => new FanCurvePoint(p.TempC, p.Percent));
         int manual = (int)Math.Round(_fanSlider?.Value ?? _settings.FanManualPercent);
         FanCurve curve;
         bool editable = mode == "custom";
@@ -1281,15 +1410,16 @@ public sealed class ControlCenterWindow : Window
                 break;
             case "custom":
                 curve = FanCurves.ForMode("custom", custom);
-                SetCurveState(Loc.T("Своя кривая · можно редактировать: тяните точки мышью, двойной клик добавляет, правая кнопка удаляет."), true);
+                SetCurveState(Loc.T("Своя кривая · можно редактировать мышью или с клавиатуры: PageUp/PageDown выбирают точку, стрелки меняют °C и %, Insert добавляет, Delete удаляет."), true);
                 break;
             default:
                 curve = FanCurves.InitialTemplate;
-                SetCurveState(Loc.T("Авто · управляет прошивка. Показан исходный шаблон; кнопка «Вернуть авто» сбрасывает кривую в исходное положение."), false);
+                SetCurveState(Loc.T("Авто · управляет прошивка. Показан исходный шаблон для ориентира; сохранённая своя кривая не меняется."), false);
                 break;
         }
         _curveEditor.SetPoints(curve.Points.Select(p => new FanCurvePointDto { TempC = p.TempC, Percent = p.Percent }));
         _curveEditor.SetEditable(editable);
+        if (_curveResetButton != null) _curveResetButton.IsEnabled = editable;
     }
 
     private void SetCurveState(string text, bool editable)
@@ -1347,7 +1477,8 @@ public sealed class ControlCenterWindow : Window
         string card = Loc.Format("Видеокарта: {0} · драйвер {1}", s.GpuOk ? s.GpuTitle : Loc.T("н/д"), string.IsNullOrWhiteSpace(s.GpuDriverVersion) ? Loc.T("н/д") : s.GpuDriverVersion);
         if (cap.Supported)
             _fanCapText.Text = card + "\n"
-                + Loc.Format("Вентиляторов: {0} · диапазон {1}–{2}% · сейчас {3:0}% / {4:0} об/мин", cap.FanCount, cap.MinPercent, cap.MaxPercent, s.GpuFanPercent, s.GpuFanRpm) + "\n"
+                + Loc.Format("Вентиляторов: {0} · диапазон {1}–{2}% · сейчас ", cap.FanCount, cap.MinPercent, cap.MaxPercent)
+                + FanSpeedText(s.GpuFanPercent, s.GpuFanRpm, s.GpuFanRpmKnown) + "\n"
                 + Loc.T(cap.CurrentPolicy == FanPolicy.Manual ? "Оборотами управляет программа" : "Оборотами управляет прошивка") + " · "
                 + Loc.T(cap.AutoRestoreSupported ? "автоматический возврат прошивке поддерживается" : "драйвер не подтверждает автоматический возврат прошивке");
         else if (s.GpuOk)
@@ -1355,9 +1486,9 @@ public sealed class ControlCenterWindow : Window
         else
             _fanCapText.Text = Loc.T("Видеокарта сейчас не отвечает. PulseEye повторит подключение сам, как только драйвер станет доступен.")
                 + (s.GpuStatus.IsEmpty ? "" : "\n" + s.GpuStatus);
-        _fanStatusText.Text = Loc.Format("Текущий режим: {0}", _monitor.GpuFanStatus)
-            + (_profiles?.OverridesFan == true ? "\n" + Loc.T("Режим временно задан профилем игры. После выхода вернётся ваш.") : "");
-        _fanStatusText.Foreground = _monitor.GpuFanMode == "auto" ? Good : Cyan;
+        var (fanText, fanTone) = FanStatusView(_monitor.GpuFanMode, _monitor.GpuFanStatus, _monitor.GpuFanAutoState, _profiles?.OverridesFan == true);
+        _fanStatusText.Text = fanText;
+        _fanStatusText.Foreground = fanTone switch { FanStatusTone.Good => Good, FanStatusTone.Warning => Amber, _ => Cyan };
         if (_fanSlider != null && cap.Supported) { _fanSlider.Minimum = Math.Max(0, cap.MinPercent); _fanSlider.Maximum = Math.Max(cap.MinPercent + 1, cap.MaxPercent); }
         if (_curveEditor != null)
         {
@@ -1572,7 +1703,11 @@ public sealed class ControlCenterWindow : Window
     // ───────────────────────── Web SensorPanel, Profiles, Alerts & Taskbar ─────────────────────────
     private TextBlock? _webStatusText, _webUrlText, _webObsText, _webApiText, _webWarningText, _webNoteText, _webQrHint, _profileLiveText, _taskSchedStatusText, _taskResultText;
     private TextBox? _portBox, _pinBox;
-    private Button? _openWebButton, _copyPhoneButton, _copyObsButton, _taskInstallButton, _taskRemoveButton;
+    private Button? _openWebButton, _copyPhoneButton, _copyObsButton, _taskInstallButton, _taskRemoveButton, _showSecretButton;
+    private FrameworkElement? _pinRow;
+    private Border? _qrBox;
+    private bool _webShowSecret;
+    private bool _webSecretLastRunning, _webSecretLastLan;
     private System.Windows.Controls.Image? _qrImage;
     private StackPanel? _alertsFeed;
     private GameProfilesEditor? _profilesEditor;
@@ -1602,17 +1737,21 @@ public sealed class ControlCenterWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var left = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-        left.Children.Add(Toggle("Включить веб-панель на этом компьютере", () => _settings.WebPanelEnabled, v => _settings.WebPanelEnabled = v, RefreshWebAndProfiles));
-        left.Children.Add(Toggle("Доступ из локальной сети (телефон, планшет)", () => _settings.WebPanelLanAccess, v => _settings.WebPanelLanAccess = v, RefreshWebAndProfiles));
+        left.Children.Add(Toggle("Включить веб-панель на этом компьютере", () => _settings.WebPanelEnabled, v => { _settings.WebPanelEnabled = v; _webShowSecret = false; }, RefreshWebAndProfiles));
+        left.Children.Add(Toggle("Доступ из локальной сети (телефон, планшет)", () => _settings.WebPanelLanAccess, v => { _settings.WebPanelLanAccess = v; _webShowSecret = false; }, RefreshWebAndProfiles));
         _webWarningText = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
         left.Children.Add(_webWarningText);
 
+        _showSecretButton = MakeButton("Показать PIN и QR-код", (_, _) => { _webShowSecret = true; RefreshWebAndProfiles(); });
+        left.Children.Add(_showSecretButton);
         var pinRow = FormRow("PIN-код для доступа по сети", 210);
         _pinBox = EditBox("pin", _settings.WebPanelToken, 120);
         _pinBox.MaxLength = WebPanelServer.MaxTokenLength;
         pinRow.Children.Add(_pinBox);
         pinRow.Children.Add(Margin(MakeButton("Сохранить", (_, _) => SavePin(_pinBox.Text.Trim())), 8, 0, 0, 0));
         pinRow.Children.Add(Margin(MakeButton("Новый PIN", (_, _) => SavePin(WebPanelServer.NewToken())), 8, 0, 0, 0));
+        _pinRow = pinRow;
+        pinRow.Visibility = Visibility.Collapsed;
         left.Children.Add(pinRow);
 
         var portRow = FormRow("Порт", 210);
@@ -1640,7 +1779,11 @@ public sealed class ControlCenterWindow : Window
         left.Children.Add(_webApiText);
         _openWebButton = MakeButton("Открыть в браузере", (_, _) => { if (_webPanel is { IsRunning: true }) OpenUrl(_webPanel.BrowserUrl); });
         _copyPhoneButton = MakeButton("Копировать адрес для телефона", (_, _) => { if (_webPanel is { IsRunning: true }) CopyWebAddress(_webPanel.PhoneAccessUrl); });
-        _copyObsButton = MakeButton("Копировать адрес для OBS", (_, _) => { if (_webPanel is { IsRunning: true }) CopyWebAddress(_webPanel.ObsUrl); });
+        _copyObsButton = MakeButton("Копировать адрес для OBS", (_, _) =>
+        {
+            if (_webPanel is { IsRunning: true })
+                CopyWebAddress(_webPanel.ObsUrl, "Адрес для OBS скопирован. Рекомендуемая ширина браузерного источника — 660 px; при 400 px полоса переносится на две строки.");
+        });
         left.Children.Add(ButtonRow(8, _openWebButton, _copyPhoneButton, _copyObsButton));
         _webNoteText = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         left.Children.Add(_webNoteText);
@@ -1649,10 +1792,11 @@ public sealed class ControlCenterWindow : Window
         var qr = new Grid();
         _qrImage = new System.Windows.Controls.Image { Stretch = Stretch.Uniform };
         RenderOptions.SetBitmapScalingMode(_qrImage, BitmapScalingMode.NearestNeighbor);
-        _webQrHint = new TextBlock { Foreground = Solid("#475569"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8) };
+        _webQrHint = new TextBlock { Foreground = Muted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8) };
         qr.Children.Add(_qrImage);
         qr.Children.Add(_webQrHint);
-        var qrBox = new Border { Width = 176, Height = 176, Background = Brushes.White, CornerRadius = new CornerRadius(12), Padding = new Thickness(8), VerticalAlignment = VerticalAlignment.Top, Child = qr };
+        var qrBox = new Border { Width = 176, Height = 176, Background = Brushes.Transparent, CornerRadius = new CornerRadius(12), Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Top, Child = qr };
+        _qrBox = qrBox;
         Grid.SetColumn(qrBox, 1);
         grid.Children.Add(qrBox);
         sp.Children.Add(grid);
@@ -1669,16 +1813,17 @@ public sealed class ControlCenterWindow : Window
         }
         bool changed = pin != _settings.WebPanelToken;
         _settings.WebPanelToken = pin;
+        _webShowSecret = false;
         SaveApply();
         Commit(_pinBox, _settings.WebPanelToken);
         if (changed) _webNote = ("PIN изменён. Подключённые телефоны и OBS нужно подключить заново: старый адрес больше не действует.", Good);
         RefreshWebAndProfiles();
     }
 
-    private void CopyWebAddress(string url)
+    private void CopyWebAddress(string url, string? copiedNote = null)
     {
         // Буфер обмена может быть занят другой программой — тогда Windows отвечает ошибкой, а не ждёт.
-        try { Clipboard.SetDataObject(url, true); _webNote = ("Адрес скопирован.", Good); }
+        try { Clipboard.SetDataObject(url, true); _webNote = (copiedNote ?? "Адрес скопирован.", Good); }
         catch (Exception) { _webNote = ("Не удалось скопировать: буфер обмена занят другой программой. Повторите ещё раз.", Amber); }
         RefreshWebAndProfiles();
     }
@@ -1881,15 +2026,43 @@ public sealed class ControlCenterWindow : Window
     {
         if (_webPanel == null || _webStatusText == null || _webUrlText == null || _webObsText == null || _webApiText == null
             || _webWarningText == null || _webNoteText == null || _webQrHint == null || _qrImage == null) return;
-        bool running = _webPanel.IsRunning, lan = running && _webPanel.LanAccess;
-        _webStatusText.Text = running ? $"{_webPanel.Status} · {Loc.Format("подключено экранов: {0}", _webPanel.ConnectedClients)}"
-            : _settings.WebPanelEnabled ? _webPanel.Status.ToString()
-            : Loc.T("Веб-панель выключена. Включите её переключателем выше.");
-        _webStatusText.Foreground = running ? Good : _settings.WebPanelEnabled ? Bad : Muted;
-        _webWarningText.Text = Loc.T(_settings.WebPanelLanAccess
-            ? "Внимание: панель видна всем в вашей локальной сети. Открыть её может любой, кто знает PIN, а данные идут без шифрования. Не включайте доступ в чужих и общественных сетях Wi-Fi."
-            : "Сейчас панель открывается только на этом компьютере. Для телефона нужен доступ из локальной сети: страницу защитит PIN-код.");
-        _webWarningText.Foreground = _settings.WebPanelLanAccess ? Amber : Muted;
+        bool running = _webPanel.IsRunning, lan = running && _webPanel.LanAccess, enabled = _settings.WebPanelEnabled;
+        // Подтверждённый PIN/QR перестаёт показываться, если меняется состояние доступа (сервер, LAN).
+        if (running != _webSecretLastRunning || lan != _webSecretLastLan)
+        {
+            _webShowSecret = false;
+            _webSecretLastRunning = running;
+            _webSecretLastLan = lan;
+        }
+        // Один статус из четырёх по фактическому состоянию сервера, а не по одним только галочкам настроек.
+        if (running)
+        {
+            _webStatusText.Text = lan
+                ? Loc.Format("Веб-панель работает в локальной сети · подключено экранов: {0}", _webPanel.ConnectedClients)
+                : Loc.Format("Веб-панель работает только на этом компьютере · подключено экранов: {0}", _webPanel.ConnectedClients);
+            _webStatusText.Foreground = Good;
+        }
+        else if (enabled)
+        {
+            _webStatusText.Text = Loc.Format("Веб-панель не запустилась: {0} Проверьте порт {1} ниже — возможно, он занят другой программой, и выберите свободный.", _webPanel.Status, _settings.WebPanelPort);
+            _webStatusText.Foreground = Bad;
+        }
+        else
+        {
+            _webStatusText.Text = Loc.T("Веб-панель выключена. Включите её переключателем выше.");
+            _webStatusText.Foreground = Muted;
+        }
+        _webWarningText.Text = lan
+            ? Loc.T("Внимание: панель видна всем в вашей локальной сети. Открыть её может любой, кто знает PIN, а данные идут без шифрования. Не включайте доступ в чужих и общественных сетях Wi-Fi.")
+            : running
+                ? Loc.T("Сейчас панель открывается только на этом компьютере. Для телефона нужен доступ из локальной сети: страницу защитит PIN-код.")
+                : "";
+        _webWarningText.Foreground = lan ? Amber : Muted;
+
+        // PIN и QR — только при реально работающем доступе из локальной сети; до этого секрет скрыт до явной команды.
+        bool showSecret = lan || _webShowSecret;
+        if (_pinRow != null) _pinRow.Visibility = showSecret ? Visibility.Visible : Visibility.Collapsed;
+        if (_showSecretButton != null) _showSecretButton.Visibility = showSecret ? Visibility.Collapsed : Visibility.Visible;
 
         string phoneUrl = lan ? _webPanel.PhoneAccessUrl : "";
         ShowLine(_webUrlText, lan ? Loc.Format("Телефон или планшет: {0}", phoneUrl) : "");
@@ -1900,10 +2073,19 @@ public sealed class ControlCenterWindow : Window
         if (_copyObsButton != null) _copyObsButton.IsEnabled = running;
         ShowNote(_webNoteText, _webNote);
 
-        _webQrHint.Text = lan ? "" : Loc.T("QR-код появится, когда веб-панель включена и открыт доступ из локальной сети.");
-        if (phoneUrl == _lastQrUrl && (_qrImage.Source != null) == lan) return;
+        bool showQr = lan;
+        _webQrHint.Text = showQr ? "" : running
+            ? Loc.T("QR-код появится, когда веб-панель включена и открыт доступ из локальной сети.")
+            : Loc.T("QR-код недоступен: веб-панель не запущена.");
+        _webQrHint.Foreground = showQr ? Solid("#475569") : Muted;
+        if (_qrBox != null)
+        {
+            _qrBox.Background = showQr ? Brushes.White : Brushes.Transparent;
+            _qrBox.Padding = new Thickness(showQr ? 8 : 0);
+        }
+        if (phoneUrl == _lastQrUrl && (_qrImage.Source != null) == showQr) return;
         _lastQrUrl = phoneUrl;
-        try { _qrImage.Source = lan ? QrCodeGenerator.CreateWpfImage(phoneUrl) : null; }
+        try { _qrImage.Source = showQr ? QrCodeGenerator.CreateWpfImage(phoneUrl) : null; }
         catch (Exception) { _qrImage.Source = null; }
     }
 
@@ -1947,7 +2129,7 @@ public sealed class ControlCenterWindow : Window
         var potatoToggle = Toggle("Режим картошки · FPS, ЦП, ГП и температуры", () => _settings.PotatoMode, v => _settings.PotatoMode = v);
         potatoToggle.FontWeight = FontWeights.SemiBold;
         potato.Children.Add(potatoToggle);
-        potato.Children.Add(new TextBlock { Text = Loc.T("Отключены датчики ОЗУ, дисков, сети и процессов. Используются только FPS, загрузка и температура ЦП/ГП. При выключении возвращается обычный набор показателей."), FontSize = 12, Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+        potato.Children.Add(new TextBlock { Text = Loc.T("При включении останутся FPS, загрузка и температуры ЦП/ГП. Когда режим выключен, набор показателей обычный."), FontSize = 12, Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
         panel.Children.Add(Card(potato));
         panel.Children.Add(BuildUpdatesCard());
 
@@ -2535,6 +2717,7 @@ public sealed class ControlCenterWindow : Window
   <ControlTemplate.Triggers>
     <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bd' Property='Background' Value='#22305A'/></Trigger>
     <Trigger Property='IsPressed' Value='True'><Setter TargetName='Bd' Property='Background' Value='#2C3C6E'/></Trigger>
+    <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Bd' Property='BorderBrush' Value='#22D3EE'/><Setter TargetName='Bd' Property='BorderThickness' Value='2'/></Trigger>
   </ControlTemplate.Triggers>
 </ControlTemplate>");
     }
