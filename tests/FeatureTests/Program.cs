@@ -270,11 +270,13 @@ static void Check(bool condition, string name) => T.Check(condition, name);
 
 T.Run(LocalizationCoverage.Run);
 T.Run(UiLanguageTests.Run);
+T.Run(UiReview405Tests.Run);
 T.Run(SafetyTests.Run);
 T.Run(HidTests.Run);
 T.Run(MonitorTests.Run);
 T.Run(ThemeTests.Run);
 T.Run(SessionFilterTests.Run);
+T.Run(Review405Tests.Run);
 
 return T.Summary();
 

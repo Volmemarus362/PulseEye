@@ -973,7 +973,7 @@ public sealed class SessionAnalyzer
         try { SessionCompleted?.Invoke(report); } catch { }
     }
 
-    private static string NormalizeApp(string? appName)
+    internal static string NormalizeApp(string? appName)
     {
         string name = (appName ?? "").Trim();
         return name.Length == 0 ? "Unknown" : name;
@@ -1001,8 +1001,68 @@ public sealed record SessionDiff(
     int StutterDelta,
     LocText Verdict);
 
+/// <summary>Направление отдельного показателя в сравнении: выше — лучше, ниже — лучше, без оценки.</summary>
+public enum SessionVerdictTone { Better, Worse, Neutral }
+
+/// <summary>Строка покомпонентной оценки сравнения: у каждого показателя свой цвет, а не один общий вердикт.</summary>
+public sealed record SessionVerdictPart(string Text, SessionVerdictTone Tone);
+
 public static class SessionComparer
 {
+    /// <summary>Сессии одной и той же игры (без учёта регистра и пробелов по краям).</summary>
+    public static bool SameApp(SessionReport a, SessionReport b) =>
+        string.Equals(SessionAnalyzer.NormalizeApp(a.AppName), SessionAnalyzer.NormalizeApp(b.AppName), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Пара по умолчанию для сравнения «до → после»: самая свежая игра, у которой есть хотя бы два отчёта;
+    /// baseline — предыдущий отчёт этой игры, candidate — последний. Если пары одной игры нет, оба null.
+    /// Отчёты ожидаются в порядке от новых к старым (как их отдаёт <see cref="SessionAnalyzer.GetReports"/>).
+    /// </summary>
+    public static (SessionReport? Baseline, SessionReport? Candidate) DefaultPair(IReadOnlyList<SessionReport> reports)
+    {
+        ArgumentNullException.ThrowIfNull(reports);
+        for (int i = 0; i < reports.Count; i++)
+        {
+            var candidate = reports[i];
+            var baseline = reports.Skip(i + 1).FirstOrDefault(r => SameApp(candidate, r));
+            if (baseline != null) return (baseline, candidate);
+        }
+        return (null, null);
+    }
+
+    /// <summary>
+    /// Покомпонентная оценка: каждый изменившийся показатель — отдельная строка со своим тоном.
+    /// Для разных игр прямые числовые сравнения не выдаются: только нейтральная подпись «Разные игры».
+    /// </summary>
+    public static IReadOnlyList<SessionVerdictPart> CompareParts(SessionReport baseline, SessionReport candidate)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (!SameApp(baseline, candidate))
+            return new[] { new SessionVerdictPart(Loc.T("Разные игры") + " — " + Loc.T("прямое сравнение показателей некорректно"), SessionVerdictTone.Neutral) };
+
+        var diff = Compare(baseline, candidate);
+        var parts = new List<SessionVerdictPart>();
+        if (diff.AvgFpsDeltaPct is double avgPct && Math.Abs(avgPct) >= 1.5)
+            parts.Add(new SessionVerdictPart(Loc.Format("средний FPS {0:+0.0;-0.0;0.0} ({1:+0.0;-0.0;0.0}%)", diff.AvgFpsDelta, avgPct), Tone(diff.AvgFpsDelta)));
+        if (diff.Low1FpsDeltaPct is double lowPct && Math.Abs(lowPct) >= 1.5)
+            parts.Add(new SessionVerdictPart(Loc.Format("1% low {0:+0.0;-0.0;0.0} ({1:+0.0;-0.0;0.0}%)", diff.Low1FpsDelta ?? 0, lowPct), Tone(diff.Low1FpsDelta ?? 0)));
+        if (diff.WorstFrameMsDelta is double worst && Math.Abs(worst) >= 0.5)
+            parts.Add(new SessionVerdictPart(Loc.Format("худший кадр {0:+0.0;-0.0;0.0} мс", worst), Tone(-worst)));
+        if (diff.GpuTempMaxDelta is double gpu && Math.Abs(gpu) >= 1.0)
+            parts.Add(new SessionVerdictPart(Loc.Format("макс. температура GPU {0:+0.0;-0.0;0.0}°C", gpu), Tone(-gpu)));
+        if (diff.CpuTempMaxDelta is double cpu && Math.Abs(cpu) >= 1.0)
+            parts.Add(new SessionVerdictPart(Loc.Format("макс. температура CPU {0:+0.0;-0.0;0.0}°C", cpu), Tone(-cpu)));
+        if (diff.StutterDelta != 0)
+            parts.Add(new SessionVerdictPart(Loc.Format("статтеры {0:+0;-0;0}", diff.StutterDelta), Tone(-diff.StutterDelta)));
+        if (parts.Count == 0)
+            parts.Add(new SessionVerdictPart(Loc.T("Показатели практически одинаковы (в пределах погрешности)."), SessionVerdictTone.Neutral));
+        return parts;
+    }
+
+    private static SessionVerdictTone Tone(double delta) =>
+        delta > 0 ? SessionVerdictTone.Better : delta < 0 ? SessionVerdictTone.Worse : SessionVerdictTone.Neutral;
+
     public static SessionDiff Compare(SessionReport baseline, SessionReport candidate)
     {
         ArgumentNullException.ThrowIfNull(baseline);

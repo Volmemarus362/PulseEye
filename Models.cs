@@ -424,6 +424,8 @@ public sealed class SensorSnapshot
     /// <summary>Модель процессора; пусто, если Windows её не сообщила.</summary>
     public string CpuName { get; set; } = "";
     public double CpuLoad { get; set; }
+    /// <summary>Загрузка ЦП действительно измерена (системный счётчик ответил), а не осталась нулём при отказе.</summary>
+    public bool CpuLoadOk { get; set; } = true;
     public double[] CpuCores { get; set; } = Array.Empty<double>();
     public double? CpuTempC { get; set; }
     public string CpuTempStatus { get; set; } = "помощник не запущен";

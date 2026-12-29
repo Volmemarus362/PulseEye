@@ -263,24 +263,34 @@ public sealed class WebPanelServer : IDisposable
                 vendor = s.GpuVendor,
                 load = Math.Round(s.GpuLoad, 1),
                 temp = Math.Round(s.GpuTemp, 1),
+                tempOk = s.GpuTempOk,
                 hotspot = s.GpuHotspotC,
+                hotspotOk = s.GpuOk && s.GpuHotspotC.HasValue,
                 vramUsedGb = Math.Round(s.GpuMemUsedMb / 1024.0, 2),
                 vramTotalGb = Math.Round(s.GpuMemTotalMb / 1024.0, 2),
+                memOk = s.GpuOk && s.GpuMemTotalMb > 0,
                 powerW = Math.Round(s.GpuPowerW, 1),
+                powerOk = s.GpuOk && s.GpuPowerW > 0,
                 fanPct = Math.Round(s.GpuFanPercent, 0),
                 fanRpm = Math.Round(s.GpuFanRpm, 0),
+                fanRpmOk = s.GpuFanRpmKnown,
                 clockMhz = Math.Round(s.GpuClockGraphicsMhz, 0),
+                clockOk = s.GpuOk && s.GpuClockGraphicsMhz > 0,
                 throttle = s.GpuThrottleThermal || s.GpuThrottlePower ? s.GpuThrottleText : "",
             },
             cpu = new
             {
                 name = s.CpuName,
+                ok = s.CpuLoadOk,
                 load = Math.Round(s.CpuLoad, 1),
+                loadOk = s.CpuLoadOk,
                 temp = s.CpuTempC,
+                tempOk = s.CpuTempC.HasValue,
                 cores = s.CpuCores.Select(c => Math.Round(c, 0)).ToArray(),
             },
             ram = new
             {
+                ok = s.RamTotalGb > 0,
                 load = Math.Round(s.RamLoadPercent, 1),
                 usedGb = Math.Round(s.RamUsedGb, 1),
                 totalGb = Math.Round(s.RamTotalGb, 1),
@@ -790,6 +800,8 @@ button{width:100%;padding:10px;border:0;border-radius:10px;background:#2dd4bf;co
             w = Loc.T("Вт"),
             ms = Loc.T("мс"),
             mbps = Loc.T("Мбит/с"),
+            offline = Loc.T("Нет связи"),
+            noCores = Loc.T("Нет данных по ядрам"),
         }, JsonOpts);
         return $$$"""
 <!doctype html>
@@ -830,7 +842,7 @@ button{width:100%;padding:10px;border:0;border-radius:10px;background:#2dd4bf;co
 </head>
 <body class="t-{{{safeTheme}}}">
 <div class="top">
-  <div class="brand"><span id="dot" class="dot off"></span>PulseEye SensorPanel <span id="clock" style="font-weight:600;color:var(--muted);font-size:13px">--:--:--</span></div>
+  <div class="brand"><span id="dot" class="dot off"></span>PulseEye SensorPanel <span id="clock" style="font-weight:600;color:var(--muted);font-size:13px">--:--:--</span><span id="conn" class="pill" style="display:none;color:var(--bad);background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.45)"></span></div>
   <div class="themes">
     <button onclick="setTheme('horizon')" id="b-horizon">Horizon</button>
     <button onclick="setTheme('obsidian')" id="b-obsidian">Obsidian</button>
@@ -902,26 +914,54 @@ function renderBatteries(list){
   }
 }
 renderBatteries([]);
+let offlineTimer=null;
+function setOffline(){
+  // Последний снимок больше не живой: все поля — прочерки, индикатор красный, «Нет связи» до нового кадра.
+  document.getElementById('dot').classList.add('off');
+  const st=document.getElementById('conn');if(st){st.textContent=I18N.offline;st.style.display='';}
+  document.getElementById('clock').textContent='--:--:--';
+  document.getElementById('g-name').textContent='GPU';
+  document.getElementById('g-load').textContent='—';document.getElementById('g-temp').textContent='—';
+  document.getElementById('g-vram').textContent='VRAM —';document.getElementById('g-pow').textContent='';document.getElementById('g-hot').textContent='';
+  document.getElementById('c-name').textContent='CPU';
+  document.getElementById('c-load').textContent='—';document.getElementById('c-temp').textContent='—';document.getElementById('c-cores').textContent='—';
+  setArc('arc-g',0);setArc('arc-c',0);
+  document.getElementById('f-val').textContent='—';document.getElementById('f-low').textContent='1% —';document.getElementById('f-ms').textContent='—';
+  document.getElementById('f-app').textContent=I18N.noGame;document.getElementById('f-bn').style.display='none';drawFt([]);
+  document.getElementById('r-load').textContent='—';document.getElementById('r-gb').textContent='—';document.getElementById('r-spd').textContent='';
+  document.getElementById('r-bar').style.width='0%';
+  document.getElementById('n-host').textContent='—';document.getElementById('n-ping').textContent='—';
+  document.getElementById('n-dl').textContent='↓ —';document.getElementById('n-ul').textContent='↑ —';document.getElementById('n-loss').textContent='';
+  document.getElementById('b-cnt').textContent='0';renderBatteries([]);
+}
+function online(){
+  document.getElementById('dot').classList.remove('off');
+  const st=document.getElementById('conn');if(st)st.style.display='none';
+  clearTimeout(offlineTimer);offlineTimer=setTimeout(setOffline,8000);
+}
 function render(d){
   // Второй снимок подряд на другом языке: первый после перезагрузки мог остаться от прежнего.
   langMiss=d.lang&&d.lang!==LANG?langMiss+1:0;
   if(langMiss>1){location.reload();return}
+  online();
   document.getElementById('clock').textContent=d.time||'';
   if(d.gpu){
     document.getElementById('g-name').textContent=d.gpu.name||'GPU';
-    document.getElementById('g-load').textContent=d.gpu.ok?Math.round(d.gpu.load)+'%':'—';
-    document.getElementById('g-temp').textContent=d.gpu.ok&&d.gpu.temp>0?Math.round(d.gpu.temp)+'°C':'—';
-    document.getElementById('g-vram').textContent=d.gpu.vramTotalGb>0?`VRAM ${n1(d.gpu.vramUsedGb)}/${n1(d.gpu.vramTotalGb)} ${I18N.gb}`:'VRAM —';
-    document.getElementById('g-pow').textContent=d.gpu.powerW>0?Math.round(d.gpu.powerW)+' '+I18N.w:'';
-    document.getElementById('g-hot').textContent=d.gpu.hotspot?`HOT ${Math.round(d.gpu.hotspot)}°`:'';
-    setArc('arc-g',d.gpu.ok?d.gpu.load:0);
+    document.getElementById('g-load').textContent=d.gpu.ok&&d.gpu.load!=null?Math.round(d.gpu.load)+'%':'—';
+    document.getElementById('g-temp').textContent=d.gpu.tempOk!==false&&d.gpu.temp>0?Math.round(d.gpu.temp)+'°C':'—';
+    document.getElementById('g-vram').textContent=d.gpu.memOk!==false&&d.gpu.vramTotalGb>0?`VRAM ${n1(d.gpu.vramUsedGb)}/${n1(d.gpu.vramTotalGb)} ${I18N.gb}`:'VRAM —';
+    document.getElementById('g-pow').textContent=d.gpu.powerOk!==false&&d.gpu.powerW>0?Math.round(d.gpu.powerW)+' '+I18N.w:'';
+    document.getElementById('g-hot').textContent=d.gpu.hotspotOk!==false&&d.gpu.hotspot?`HOT ${Math.round(d.gpu.hotspot)}°`:'';
+    setArc('arc-g',d.gpu.ok&&d.gpu.load!=null?d.gpu.load:0);
   }
   if(d.cpu){
     document.getElementById('c-name').textContent=d.cpu.name||'CPU';
-    document.getElementById('c-load').textContent=Math.round(d.cpu.load)+'%';
-    document.getElementById('c-temp').textContent=d.cpu.temp?Math.round(d.cpu.temp)+'°C':I18N.na;
-    document.getElementById('c-cores').textContent=(d.cpu.cores?d.cpu.cores.length:0)+' '+I18N.threads;
-    setArc('arc-c',d.cpu.load);
+    const cpuLoadOk=d.cpu.loadOk!==false&&d.cpu.load!=null;
+    document.getElementById('c-load').textContent=cpuLoadOk?Math.round(d.cpu.load)+'%':'—';
+    document.getElementById('c-temp').textContent=d.cpu.tempOk!==false&&d.cpu.temp?Math.round(d.cpu.temp)+'°C':I18N.na;
+    const cores=d.cpu.cores||[];
+    document.getElementById('c-cores').textContent=cores.length?cores.length+' '+I18N.threads:I18N.noCores;
+    setArc('arc-c',cpuLoadOk?d.cpu.load:0);
   }
   if(d.fps){
     document.getElementById('f-val').textContent=d.fps.ok?Math.round(d.fps.value)+' FPS':'—';
@@ -933,16 +973,18 @@ function render(d){
     drawFt(d.fps.history);
   }
   if(d.ram){
-    document.getElementById('r-load').textContent=Math.round(d.ram.load)+'%';
-    document.getElementById('r-gb').textContent=`${n1(d.ram.usedGb)} / ${n1(d.ram.totalGb)} ${I18N.gb}`;
+    const ramOk=d.ram.ok!==false;
+    document.getElementById('r-load').textContent=ramOk?Math.round(d.ram.load)+'%':'—';
+    document.getElementById('r-gb').textContent=ramOk?`${n1(d.ram.usedGb)} / ${n1(d.ram.totalGb)} ${I18N.gb}`:'—';
     document.getElementById('r-spd').textContent=d.ram.speed||'';
-    document.getElementById('r-bar').style.width=Math.min(100,d.ram.load)+'%';
+    document.getElementById('r-bar').style.width=ramOk?Math.min(100,d.ram.load)+'%':'0%';
   }
   if(d.network){
+    const netOk=d.network.ok!==false;
     document.getElementById('n-host').textContent=d.network.host||'';
     document.getElementById('n-ping').textContent=d.network.pingOk&&d.network.pingMs!=null?Math.round(d.network.pingMs)+' '+I18N.ms:'—';
-    document.getElementById('n-dl').textContent='↓ '+n1(d.network.downMbps)+' '+I18N.mbps;
-    document.getElementById('n-ul').textContent='↑ '+n1(d.network.upMbps)+' '+I18N.mbps;
+    document.getElementById('n-dl').textContent='↓ '+(netOk?n1(d.network.downMbps)+' '+I18N.mbps:'—');
+    document.getElementById('n-ul').textContent='↑ '+(netOk?n1(d.network.upMbps)+' '+I18N.mbps:'—');
     document.getElementById('n-loss').textContent=d.network.pingOk?I18N.loss+' '+Math.round(d.network.lossPct)+'%':'';
   }
   const list=d.batteries||[];
@@ -953,10 +995,12 @@ function connect(){
   const proto=location.protocol==='https:'?'wss':'ws';
   // PIN хранится в HttpOnly-cookie: страница его больше не читает из адреса.
   const ws=new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen=()=>document.getElementById('dot').classList.remove('off');
+  // До первого снимка данные не считаются живыми: onopen только открывает канал, а не красит индикатор.
   ws.onmessage=e=>{try{render(JSON.parse(e.data))}catch{}};
-  ws.onclose=()=>{document.getElementById('dot').classList.add('off');setTimeout(connect,1500)};
+  ws.onclose=()=>{setOffline();setTimeout(connect,1500)};
+  ws.onerror=()=>setOffline();
 }
+setOffline();
 connect();
 </script>
 </body>
@@ -981,16 +1025,24 @@ connect();
   body.t-neon{--bg:rgba(18,10,36,.86);--br:rgba(255,79,216,.55);--k:#ff4fd8}
   *{box-sizing:border-box;margin:0;padding:0;font-family:'Segoe UI',system-ui,sans-serif}
   html,body{background:transparent!important;overflow:hidden;color:#f8fafc}
-  .bar{display:inline-flex;align-items:center;gap:14px;padding:8px 16px;border-radius:14px;background:var(--bg);border:1px solid var(--br);backdrop-filter:blur(8px);font-variant-numeric:tabular-nums}
+  .bar{display:inline-flex;align-items:center;gap:14px;padding:8px 16px;border-radius:14px;background:var(--bg);border:1px solid var(--br);backdrop-filter:blur(8px);font-variant-numeric:tabular-nums;max-width:100%}
   .bar.compact{gap:10px;padding:5px 12px;border-radius:10px}
   .bar.compact .v{font-size:15px}
   .bar.stack{flex-direction:column;align-items:flex-start;gap:6px;padding:10px 14px}
   .bar.stack .sep{width:100%;height:1px}
-  .m{display:flex;align-items:baseline;gap:5px}
-  .k{font-size:10px;font-weight:800;letter-spacing:.7px;color:var(--k)}
-  .v{font-size:18px;font-weight:800}
-  .s{font-size:12px;font-weight:700;color:#94a3b8}
+  .m{display:flex;align-items:baseline;gap:5px;white-space:nowrap}
+  .k{font-size:10px;font-weight:800;letter-spacing:.7px;color:var(--k);white-space:nowrap}
+  .v{font-size:18px;font-weight:800;white-space:nowrap}
+  .s{font-size:12px;font-weight:700;color:#94a3b8;white-space:nowrap}
   .sep{width:1px;height:18px;background:rgba(148,163,184,.28)}
+  /* Узкий источник OBS (320–400 px): значения не рвутся на части, полоса переносится на две строки. */
+  @media (max-width:520px){
+    .bar:not(.stack){flex-wrap:wrap;row-gap:6px;column-gap:10px}
+    .bar:not(.stack) .sep{display:none}
+    .bar:not(.stack) .v{font-size:16px}
+    .bar.compact:not(.stack){gap:5px 8px;padding:5px 8px}
+    .bar.compact:not(.stack) .v{font-size:14px}
+  }
 </style>
 </head>
 <body class="t-{{{safeTheme}}}">
@@ -1002,12 +1054,27 @@ connect();
   <div class="m"><span class="k">CPU</span><span class="v" id="cpu">—</span><span class="s" id="ctemp"></span></div>
   <div class="sep"></div>
   <div class="m"><span class="k">PING</span><span class="v" id="ping">—</span></div>
+  <span class="s" id="conn" style="display:none;color:#f87171"></span>
 </div>
 <script>
+const OFFLINE={{{JsonSerializer.Serialize(Loc.T("Нет связи"))}}};
+let offlineTimer=null;
+function setOffline(){
+  const c=document.getElementById('conn');if(c){c.textContent=OFFLINE;c.style.display='';}
+  document.getElementById('fps').textContent='—';document.getElementById('low1').textContent='';
+  document.getElementById('gpu').textContent='—';document.getElementById('gtemp').textContent='';
+  document.getElementById('cpu').textContent='—';document.getElementById('ctemp').textContent='';
+  document.getElementById('ping').textContent='—';
+}
+function online(){
+  const c=document.getElementById('conn');if(c)c.style.display='none';
+  clearTimeout(offlineTimer);offlineTimer=setTimeout(setOffline,8000);
+}
 function render(d){
-  if(d.fps){document.getElementById('fps').textContent=d.fps.ok?Math.round(d.fps.value):'—';document.getElementById('low1').textContent=d.fps.low1?'1% '+Math.round(d.fps.low1):''}
-  if(d.gpu){document.getElementById('gpu').textContent=d.gpu.ok?Math.round(d.gpu.load)+'%':'—';document.getElementById('gtemp').textContent=d.gpu.ok&&d.gpu.temp>0?Math.round(d.gpu.temp)+'°':''}
-  if(d.cpu){document.getElementById('cpu').textContent=Math.round(d.cpu.load)+'%';document.getElementById('ctemp').textContent=d.cpu.temp?Math.round(d.cpu.temp)+'°':''}
+  online();
+  if(d.fps){document.getElementById('fps').textContent=d.fps.ok?Math.round(d.fps.value):'—';document.getElementById('low1').textContent=d.fps.low1?'1% '+Math.round(d.fps.low1):'1% —'}
+  if(d.gpu){document.getElementById('gpu').textContent=d.gpu.ok?Math.round(d.gpu.load)+'%':'—';document.getElementById('gtemp').textContent=d.gpu.tempOk!==false&&d.gpu.temp>0?Math.round(d.gpu.temp)+'°':''}
+  if(d.cpu){document.getElementById('cpu').textContent=d.cpu.loadOk!==false?Math.round(d.cpu.load)+'%':'—';document.getElementById('ctemp').textContent=d.cpu.tempOk!==false&&d.cpu.temp?Math.round(d.cpu.temp)+'°':''}
   if(d.network){document.getElementById('ping').textContent=d.network.pingOk&&d.network.pingMs!=null?Math.round(d.network.pingMs)+'ms':'—'}
 }
 function connect(){
@@ -1015,8 +1082,10 @@ function connect(){
   // PIN хранится в HttpOnly-cookie: страница его больше не читает из адреса.
   const ws=new WebSocket(`${proto}://${location.host}/ws`);
   ws.onmessage=e=>{try{render(JSON.parse(e.data))}catch{}};
-  ws.onclose=()=>setTimeout(connect,1500);
+  ws.onclose=()=>{setOffline();setTimeout(connect,1500)};
+  ws.onerror=()=>setOffline();
 }
+setOffline();
 connect();
 </script>
 </body>

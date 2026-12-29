@@ -34,6 +34,9 @@ public readonly record struct GpuHelperReply(bool Reached, FanCommandResponse? R
     public bool Ok => Response is { Ok: true };
 }
 
+/// <summary>Подтверждение режима «Авто»: неизвестно, подтверждено прошивкой или возврат не подтверждён и повторяется.</summary>
+public enum GpuFanAutoState { Unknown, Confirmed, Unconfirmed }
+
 /// <summary>
 /// Единственный владелец кулера и лимита мощности NVIDIA в основном процессе.
 /// Сверяет желаемый режим с применённым: управляет через помощника (там есть сторож на случай сбоя PulseEye)
@@ -75,6 +78,7 @@ public sealed class GpuFanSupervisor
     private volatile string _mode = "auto";
     private volatile object _status = FirmwareStatus;
     private volatile object _powerStatus = LocText.Empty;
+    private volatile GpuFanAutoState _autoState = GpuFanAutoState.Unknown;
 
     public GpuFanSupervisor(IGpuFanDevice device, Func<bool> helperConnected,
         Func<FanCommandRequest, GpuHelperReply> send, Func<DateTime>? clock = null)
@@ -89,6 +93,8 @@ public sealed class GpuFanSupervisor
     public string Mode => _mode;
     public LocText Status => (LocText)_status;
     public LocText PowerLimitStatus => (LocText)_powerStatus;
+    /// <summary>Состояние подтверждения «Авто»; зелёным режим можно показывать только при <see cref="GpuFanAutoState.Confirmed"/>.</summary>
+    public GpuFanAutoState AutoState => _autoState;
 
     /// <summary>
     /// Включает режим. <paramref name="waitForHelper"/> — не считать ошибкой, что помощник ещё не запущен:
@@ -105,7 +111,8 @@ public sealed class GpuFanSupervisor
             {
                 _policy = policy;
                 var auto = ReleaseLocked();
-                SetState("auto", auto.Ok ? ReturnedStatus : new LocText(_restorePending ? RetryKey : "Авто: {0}", auto.Message));
+                SetState("auto", auto.Ok ? ReturnedStatus : new LocText(_restorePending ? RetryKey : "Авто: {0}", auto.Message),
+                    auto.Ok ? GpuFanAutoState.Confirmed : _restorePending ? GpuFanAutoState.Unconfirmed : GpuFanAutoState.Unknown);
                 return auto;
             }
 
@@ -147,7 +154,12 @@ public sealed class GpuFanSupervisor
             if (_restorePending && !_waitingForHelper && now >= _nextAttemptUtc)
             {
                 _nextAttemptUtc = now + RetryInterval;
-                if (ReleaseLocked().Ok && _policy.IsAuto) SetState("auto", ReturnedStatus);
+                var rel = ReleaseLocked();
+                if (_policy.IsAuto)
+                {
+                    if (rel.Ok) SetState("auto", ReturnedStatus, GpuFanAutoState.Confirmed);
+                    else if (_restorePending) SetState("auto", new LocText(RetryKey, rel.Message), GpuFanAutoState.Unconfirmed);
+                }
             }
             if (_policy.IsAuto) return;
 
@@ -257,10 +269,18 @@ public sealed class GpuFanSupervisor
 
     // ---------------------------------------------------------------- под _sync
 
-    private void SetState(string mode, LocText status)
+    private void SetState(string mode, LocText status, GpuFanAutoState? auto = null)
     {
         _mode = mode;
         _status = status;
+        if (mode == "auto")
+        {
+            if (auto.HasValue) _autoState = auto.Value;
+        }
+        else
+        {
+            _autoState = GpuFanAutoState.Unknown;
+        }
     }
 
 
@@ -269,7 +289,8 @@ public sealed class GpuFanSupervisor
         _policy = GpuFanPolicy.Auto;
         _waitingForHelper = false;
         var res = _owner == Owner.None && !_restorePending ? new FanCommandResult(true, LocText.Empty, null) : ReleaseLocked();
-        SetState("auto", res.Ok ? status : new LocText(RetryKey, res.Message));
+        SetState("auto", res.Ok ? status : new LocText(RetryKey, res.Message),
+            res.Ok ? GpuFanAutoState.Confirmed : _restorePending ? GpuFanAutoState.Unconfirmed : GpuFanAutoState.Unknown);
     }
 
     /// <summary>A2: действительное показание NVIDIA — только при живом NVML и правдоподобной температуре.</summary>

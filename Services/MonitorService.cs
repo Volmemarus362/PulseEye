@@ -1,4 +1,4 @@
-using PulseEye.Services.Fans;
+﻿using PulseEye.Services.Fans;
 
 namespace PulseEye.Services;
 
@@ -12,6 +12,7 @@ public sealed class MonitorService : IDisposable
     private readonly FallbackGpuSensor _fallbackGpu = new();
     private readonly NetworkSensor _network = new();
     private readonly CpuSensor _cpu = new();
+    private bool _cpuOk = true;
     private readonly MemorySensor _memory = new();
     private readonly HardwareInfo _hardware;
     private readonly DiskActivitySensor _diskActivity;
@@ -50,6 +51,7 @@ public sealed class MonitorService : IDisposable
     public int TopProcessCount { get; set; } = 8;
     /// <summary>Действующий режим кулера GPU; "auto" — управляет прошивка.</summary>
     public string GpuFanMode => _fan.Mode;
+    public GpuFanAutoState GpuFanAutoState => _fan.AutoState;
     public LocText GpuFanStatus => _fan.Status;
     public LocText GpuPowerLimitStatus => _fan.PowerLimitStatus;
 
@@ -236,7 +238,7 @@ public sealed class MonitorService : IDisposable
 
     private void PrimeOnce()
     {
-        _cpu.Sample();
+        _cpuOk = _cpu.Sample();
         _memory.Sample();
         _gpu.TryRead(out _);
         int top = Math.Max(1, TopProcessCount);
@@ -262,7 +264,7 @@ public sealed class MonitorService : IDisposable
                 Updated?.Invoke(light);
                 return;
             }
-            _cpu.Sample();
+            _cpuOk = _cpu.Sample();
             _memory.Sample();
             var snapshot = BuildSnapshot();
             Latest = snapshot;
@@ -285,12 +287,13 @@ public sealed class MonitorService : IDisposable
     private SensorSnapshot BuildPotatoSnapshot()
     {
         _tick++;
-        _cpu.Sample();
+        bool cpuOk = _cpu.Sample();
         var s = new SensorSnapshot
         {
             Time = DateTime.Now,
             CpuName = _hardware.CpuName,
             CpuLoad = _cpu.Total,
+            CpuLoadOk = cpuOk,
             CpuCores = Array.Empty<double>(),
             CpuTempC = null,
             CpuTempStatus = "нет датчика ЦП",
@@ -353,6 +356,7 @@ public sealed class MonitorService : IDisposable
             Time = DateTime.Now,
             CpuName = _hardware.CpuName,
             CpuLoad = _cpu.Total,
+            CpuLoadOk = _cpuOk,
             CpuCores = (double[])_cpu.Cores.Clone(),
             RamTotalGb = _memory.TotalGb,
             RamUsedGb = _memory.UsedGb,
