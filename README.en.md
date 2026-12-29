@@ -51,6 +51,8 @@ Open the Control Center from Settings, the tray menu, or by launching `PulseEye.
 
 ## Screenshots
 
+All data in the screenshots is demo data: the hardware, drives, processes, peripherals and game sessions are fictional and are not captured from the user's PC.
+
 ![PulseEye Control Center — overview](docs/screenshots/overview.png)
 
 ![Game sessions — stutter analysis and A/B comparison](docs/screenshots/sessions.png)

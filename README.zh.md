@@ -51,6 +51,8 @@
 
 ## 截图
 
+截图中的所有数据均为演示数据：硬件、磁盘、进程、外设与游戏会话均为虚构，并非从用户电脑采集。
+
 ![PulseEye 控制中心 — 系统概览](docs/screenshots/overview.png)
 
 ![游戏会话 — 卡顿分析与会话 A/B 对比](docs/screenshots/sessions.png)
