@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using PulseEye.Services.Fans;
@@ -30,6 +31,7 @@ public sealed class FanCurveEditor : FrameworkElement
     private string _liveSourceLabel = "GPU";
     private int _dragIndex = -1;
     private int _hoverIndex = -1;
+    private int _selIndex = -1;
     private bool _editable = true;
 
     public event Action<List<FanCurvePointDto>>? CurveChanged;
@@ -39,6 +41,7 @@ public sealed class FanCurveEditor : FrameworkElement
         Height = 230;
         Cursor = Cursors.Hand;
         Focusable = true;
+        AutomationProperties.SetName(this, Loc.T("Кривая вентиляторов"));
     }
 
     public IReadOnlyList<FanCurvePointDto> Points => _points;
@@ -50,9 +53,11 @@ public sealed class FanCurveEditor : FrameworkElement
         if (_editable == editable) return;
         _editable = editable;
         _hoverIndex = -1;
+        Focusable = editable;
         if (!editable)
         {
             _dragIndex = -1;
+            _selIndex = -1;
             if (IsMouseCaptured) ReleaseMouseCapture();
         }
         Cursor = editable ? Cursors.Hand : Cursors.Arrow;
@@ -68,6 +73,7 @@ public sealed class FanCurveEditor : FrameworkElement
             .ToList();
         if (next.Count < 2) next = AppSettings.DefaultCustomFanCurve();
         _points = next;
+        if (_selIndex >= _points.Count) _selIndex = _points.Count - 1;
         InvalidateVisual();
     }
 
@@ -110,6 +116,7 @@ public sealed class FanCurveEditor : FrameworkElement
     {
         base.OnMouseLeftButtonDown(e);
         if (!_editable) return;
+        Focus();
         var pos = e.GetPosition(this);
         if (e.ClickCount == 2)
         {
@@ -118,8 +125,10 @@ public sealed class FanCurveEditor : FrameworkElement
                 var (t, p) = FromScreen(pos);
                 if (!_points.Any(x => Math.Abs(x.TempC - t) < 2))
                 {
-                    _points.Add(new FanCurvePointDto { TempC = t, Percent = p });
+                    var added = new FanCurvePointDto { TempC = t, Percent = p };
+                    _points.Add(added);
                     _points = _points.OrderBy(x => x.TempC).ToList();
+                    _selIndex = _points.IndexOf(added);
                     InvalidateVisual();
                     RaiseChanged();
                 }
@@ -131,6 +140,7 @@ public sealed class FanCurveEditor : FrameworkElement
         if (hit >= 0)
         {
             _dragIndex = hit;
+            _selIndex = hit;
             CaptureMouse();
             InvalidateVisual();
         }
@@ -203,10 +213,118 @@ public sealed class FanCurveEditor : FrameworkElement
         if (hit >= 0)
         {
             _points.RemoveAt(hit);
+            if (_selIndex >= _points.Count) _selIndex = _points.Count - 1;
+            else if (_selIndex > hit) _selIndex--;
             _hoverIndex = -1;
             InvalidateVisual();
             RaiseChanged();
         }
+    }
+
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnGotKeyboardFocus(e);
+        if (_editable && _selIndex < 0 && _points.Count > 0) _selIndex = 0;
+        InvalidateVisual();
+    }
+
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnLostKeyboardFocus(e);
+        InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Клавиатурное редактирование: PageUp/PageDown — выбрать точку, ←/→ — температура,
+    /// ↑/↓ — обороты (с Shift шаг больше/меньше), Insert — добавить, Delete — удалить.
+    /// </summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (!_editable || _points.Count < 2) return;
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        switch (e.Key)
+        {
+            case Key.Left: MoveTemp(-(shift ? 5 : 1)); e.Handled = true; break;
+            case Key.Right: MoveTemp(shift ? 5 : 1); e.Handled = true; break;
+            case Key.Up: MovePercent(shift ? 1 : 5); e.Handled = true; break;
+            case Key.Down: MovePercent(shift ? -1 : -5); e.Handled = true; break;
+            case Key.PageUp:
+                SelectPoint(_selIndex <= 0 ? _points.Count - 1 : _selIndex - 1);
+                e.Handled = true; break;
+            case Key.PageDown:
+                SelectPoint(_selIndex < 0 || _selIndex >= _points.Count - 1 ? 0 : _selIndex + 1);
+                e.Handled = true; break;
+            case Key.Home: SelectPoint(0); e.Handled = true; break;
+            case Key.End: SelectPoint(_points.Count - 1); e.Handled = true; break;
+            case Key.Insert:
+            case Key.Add: InsertPoint(); e.Handled = true; break;
+            case Key.Delete:
+            case Key.Subtract: DeletePoint(); e.Handled = true; break;
+        }
+    }
+
+    private void SelectPoint(int index)
+    {
+        if (_points.Count == 0) return;
+        _selIndex = Math.Clamp(index, 0, _points.Count - 1);
+        InvalidateVisual();
+    }
+
+    private void MoveTemp(double delta)
+    {
+        if (_selIndex < 0 || _selIndex >= _points.Count) { SelectPoint(0); return; }
+        int i = _selIndex;
+        double min = i > 0 ? _points[i - 1].TempC + 2 : MinTemp;
+        double max = i < _points.Count - 1 ? _points[i + 1].TempC - 2 : MaxTemp;
+        if (max < min) return;
+        double next = Math.Clamp(_points[i].TempC + delta, min, max);
+        if (Math.Abs(next - _points[i].TempC) < 0.001) return;
+        _points[i].TempC = next;
+        InvalidateVisual();
+        RaiseChanged();
+    }
+
+    private void MovePercent(double delta)
+    {
+        if (_selIndex < 0 || _selIndex >= _points.Count) { SelectPoint(0); return; }
+        double next = Math.Clamp(_points[_selIndex].Percent + delta, 0, 100);
+        if (Math.Abs(next - _points[_selIndex].Percent) < 0.001) return;
+        _points[_selIndex].Percent = next;
+        InvalidateVisual();
+        RaiseChanged();
+    }
+
+    private void InsertPoint()
+    {
+        if (_points.Count >= MaxPoints) return;
+        int sel = _selIndex < 0 ? _points.Count - 1 : Math.Min(_selIndex, _points.Count - 1);
+        int left = sel < _points.Count - 1 ? sel : sel - 1;
+        if (left < 0 || left >= _points.Count - 1) return;
+        double a = _points[left].TempC, b = _points[left + 1].TempC;
+        if (b - a < 4) return;
+        double t = Math.Round((a + b) / 2);
+        if (t - a < 2 || b - t < 2) return;
+        var added = new FanCurvePointDto
+        {
+            TempC = t,
+            Percent = Math.Clamp(Math.Round((_points[left].Percent + _points[left + 1].Percent) / 2), 0, 100),
+        };
+        _points.Add(added);
+        _points = _points.OrderBy(x => x.TempC).ToList();
+        _selIndex = _points.IndexOf(added);
+        InvalidateVisual();
+        RaiseChanged();
+    }
+
+    private void DeletePoint()
+    {
+        if (_points.Count <= 2 || _selIndex < 0 || _selIndex >= _points.Count) return;
+        _points.RemoveAt(_selIndex);
+        _selIndex = Math.Min(_selIndex, _points.Count - 1);
+        _hoverIndex = -1;
+        InvalidateVisual();
+        RaiseChanged();
     }
 
     private void RaiseChanged()
@@ -223,6 +341,9 @@ public sealed class FanCurveEditor : FrameworkElement
         var bg = new LinearGradientBrush(Color.FromRgb(10, 21, 36), Color.FromRgb(7, 15, 27), 90);
         var stroke = new SolidColorBrush(Color.FromRgb(34, 58, 84));
         dc.DrawRoundedRectangle(bg, new Pen(stroke, 1), new Rect(0, 0, w, h), 12, 12);
+        // Видимый контур фокуса для клавиатурного редактирования.
+        if (IsKeyboardFocused && _editable)
+            dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(34, 211, 238)), 2), new Rect(1, 1, Math.Max(0, w - 2), Math.Max(0, h - 2)), 12, 12);
 
         var r = PlotRect;
         var gridPen = new Pen(new SolidColorBrush(Color.FromRgb(25, 45, 68)), 1) { DashStyle = new DashStyle(new double[] { 3, 4 }, 0) };
@@ -297,7 +418,8 @@ public sealed class FanCurveEditor : FrameworkElement
         {
             var pt = _points[i];
             var sp = ToScreen(pt.TempC, pt.Percent);
-            bool active = _editable && (i == _dragIndex || i == _hoverIndex);
+            bool selected = _editable && i == _selIndex && IsKeyboardFocused;
+            bool active = _editable && (i == _dragIndex || i == _hoverIndex || selected);
             double rad = active ? 6.5 : 5.0;
             if (_editable)
                 dc.DrawEllipse(active ? cyan : ink, new Pen(cyan, active ? 2.2 : 1.6), sp, rad, rad);
