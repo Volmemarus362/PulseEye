@@ -1,4 +1,4 @@
-﻿using PulseEye.Services.Fans;
+using PulseEye.Services.Fans;
 
 namespace PulseEye.Services;
 

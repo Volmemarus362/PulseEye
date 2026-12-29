@@ -539,7 +539,8 @@ public sealed class ControlCenterWindow : Window
         Set("gtemp", s.GpuTempOk ? $"{Fmt.N(s.GpuTemp)}°C" : s.GpuOk ? none : "—");
         Set("gram", s.GpuOk && s.GpuMemTotalMb > 0 ? Loc.Format("{0:0.0} / {1:0.0} ГБ", s.GpuMemUsedMb / 1024.0, s.GpuMemTotalMb / 1024.0) : s.GpuOk ? none : "—");
         Set("gpower", s.GpuOk ? (s.GpuPowerW > 0 ? Loc.Format("{0:0} Вт", s.GpuPowerW) : none) : "—");
-        Set("gfan", s.GpuOk ? (s.GpuFanCount > 0 ? FanSpeedText(s.GpuFanPercent, s.GpuFanRpm, s.GpuFanRpm > 0.5) : none) : "—");
+        Set("gfan", s.GpuOk ? (s.GpuFanCount > 0 ? FanSpeedMainText(s.GpuFanPercent, s.GpuFanRpm, s.GpuFanRpmKnown) : none) : "—");
+        _values["gfan"].ToolTip = s.GpuOk && s.GpuFanCount > 0 && !s.GpuFanRpmKnown ? Loc.T("Датчик оборотов недоступен") : null;
         Set("ram", Loc.Format("{0:0}% · {1:0.0} ГБ", s.RamLoadPercent, s.RamUsedGb));
         Set("fps", s.FpsOk ? Fmt.N(s.Fps) : "—");
         Set("gclk", s.GpuOk && s.GpuClockGraphicsMhz > 0 ? Loc.Format("{0:0} МГц", s.GpuClockGraphicsMhz) : s.GpuOk ? none : "—");
@@ -978,9 +979,7 @@ public sealed class ControlCenterWindow : Window
                     },
                 });
             }
-            return;
         }
-        return;
     }
 
     private void RefreshReports()
@@ -1162,11 +1161,17 @@ public sealed class ControlCenterWindow : Window
     /// <summary>Черновик пользовательской кривой: применяется только кнопкой «Применить режим».</summary>
     private List<FanCurvePointDto>? _curveDraft;
 
-    /// <summary>Единый формат текущих оборотов кулера: «58% · 1740 об/мин»; неизвестные обороты — «58% · —» с пояснением.</summary>
-    internal static string FanSpeedText(double percent, double rpm, bool rpmKnown)
+    /// <summary>Крупное значение карточек: одна строка «58% · 1740 об/мин» или «58% · —» без пояснения.</summary>
+    internal static string FanSpeedMainText(double percent, double rpm, bool rpmKnown)
     {
         string speed = rpmKnown ? Loc.Format("{0:0} об/мин", rpm) : "—";
-        return $"{Fmt.N(percent)}% · {speed}" + (rpmKnown ? "" : "\n" + Loc.T("Датчик оборотов недоступен"));
+        return $"{Fmt.N(percent)}% · {speed}";
+    }
+
+    /// <summary>Подробный формат для карточки оборудования: «58% · 1740 об/мин»; неизвестные обороты — «58% · —» с пояснением.</summary>
+    internal static string FanSpeedText(double percent, double rpm, bool rpmKnown)
+    {
+        return FanSpeedMainText(percent, rpm, rpmKnown) + (rpmKnown ? "" : "\n" + Loc.T("Датчик оборотов недоступен"));
     }
 
     /// <summary>Текст и тон строки фактического режима. Зелёный — только при подтверждённом «Авто».</summary>
@@ -1198,6 +1203,7 @@ public sealed class ControlCenterWindow : Window
         sticky.Margin = new Thickness(0, 0, 0, 8);
         var stickySp = (StackPanel)sticky.Child;
         stickySp.Children.Add(new TextBlock { Text = Loc.T("ВНИМАНИЕ: УПРАВЛЕНИЕ ВЕНТИЛЯТОРАМИ — НА ВАШ РИСК"), Foreground = Amber, FontSize = 12.5, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
+        stickySp.Children.Add(new TextBlock { Text = Loc.T("Изменение оборотов может привести к перегреву, шуму, нестабильной работе, ускоренному износу или повреждению оборудования. Не запускайте одновременно MSI Afterburner, FanControl и другие программы ручного управления теми же кулерами. При сбое верните режим «Авто». Ответственность за выбранные режимы и возможные последствия лежит на пользователе."), Foreground = Ink, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, LineHeight = 19, Margin = new Thickness(0, 6, 0, 0) });
         var statusRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
         statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1214,14 +1220,6 @@ public sealed class ControlCenterWindow : Window
 
         var panel = new StackPanel();
         panel.Children.Add(PageTitle("Вентиляторы и охлаждение", "Автоопределение каналов и безопасное управление: видеокарта — через NVML, плата и процессор — через LibreHardwareMonitor помощника. «Авто» возвращает управление прошивке, если драйвер это подтверждает."));
-        var risk = Card(new StackPanel());
-        risk.Background = Solid("#211B13");
-        risk.BorderBrush = Amber;
-        risk.BorderThickness = new Thickness(1.5);
-        var rsp = (StackPanel)risk.Child;
-        rsp.Children.Add(new TextBlock { Text = Loc.T("ВНИМАНИЕ: УПРАВЛЕНИЕ ВЕНТИЛЯТОРАМИ — НА ВАШ РИСК"), Foreground = Amber, FontSize = 13, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
-        rsp.Children.Add(new TextBlock { Text = Loc.T("Изменение оборотов может привести к перегреву, шуму, нестабильной работе, ускоренному износу или повреждению оборудования. Не запускайте одновременно MSI Afterburner, FanControl и другие программы ручного управления теми же кулерами. При сбое верните режим «Авто». Ответственность за выбранные режимы и возможные последствия лежит на пользователе."), Foreground = Ink, FontSize = 13, TextWrapping = TextWrapping.Wrap, LineHeight = 21, Margin = new Thickness(0, 8, 0, 0) });
-        panel.Children.Add(risk);
         var info = Card(new StackPanel());
         var isp = (StackPanel)info.Child;
         isp.Children.Add(Section("ДОСТУПНОЕ ОБОРУДОВАНИЕ"));
@@ -1480,7 +1478,7 @@ public sealed class ControlCenterWindow : Window
         if (cap.Supported)
             _fanCapText.Text = card + "\n"
                 + Loc.Format("Вентиляторов: {0} · диапазон {1}–{2}% · сейчас ", cap.FanCount, cap.MinPercent, cap.MaxPercent)
-                + FanSpeedText(s.GpuFanPercent, s.GpuFanRpm, s.GpuFanRpm > 0.5) + "\n"
+                + FanSpeedText(s.GpuFanPercent, s.GpuFanRpm, s.GpuFanRpmKnown) + "\n"
                 + Loc.T(cap.CurrentPolicy == FanPolicy.Manual ? "Оборотами управляет программа" : "Оборотами управляет прошивка") + " · "
                 + Loc.T(cap.AutoRestoreSupported ? "автоматический возврат прошивке поддерживается" : "драйвер не подтверждает автоматический возврат прошивке");
         else if (s.GpuOk)
@@ -1709,6 +1707,7 @@ public sealed class ControlCenterWindow : Window
     private FrameworkElement? _pinRow;
     private Border? _qrBox;
     private bool _webShowSecret;
+    private bool _webSecretLastRunning, _webSecretLastLan;
     private System.Windows.Controls.Image? _qrImage;
     private StackPanel? _alertsFeed;
     private GameProfilesEditor? _profilesEditor;
@@ -1738,8 +1737,8 @@ public sealed class ControlCenterWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var left = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-        left.Children.Add(Toggle("Включить веб-панель на этом компьютере", () => _settings.WebPanelEnabled, v => _settings.WebPanelEnabled = v, RefreshWebAndProfiles));
-        left.Children.Add(Toggle("Доступ из локальной сети (телефон, планшет)", () => _settings.WebPanelLanAccess, v => _settings.WebPanelLanAccess = v, RefreshWebAndProfiles));
+        left.Children.Add(Toggle("Включить веб-панель на этом компьютере", () => _settings.WebPanelEnabled, v => { _settings.WebPanelEnabled = v; _webShowSecret = false; }, RefreshWebAndProfiles));
+        left.Children.Add(Toggle("Доступ из локальной сети (телефон, планшет)", () => _settings.WebPanelLanAccess, v => { _settings.WebPanelLanAccess = v; _webShowSecret = false; }, RefreshWebAndProfiles));
         _webWarningText = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
         left.Children.Add(_webWarningText);
 
@@ -1814,6 +1813,7 @@ public sealed class ControlCenterWindow : Window
         }
         bool changed = pin != _settings.WebPanelToken;
         _settings.WebPanelToken = pin;
+        _webShowSecret = false;
         SaveApply();
         Commit(_pinBox, _settings.WebPanelToken);
         if (changed) _webNote = ("PIN изменён. Подключённые телефоны и OBS нужно подключить заново: старый адрес больше не действует.", Good);
@@ -2027,6 +2027,13 @@ public sealed class ControlCenterWindow : Window
         if (_webPanel == null || _webStatusText == null || _webUrlText == null || _webObsText == null || _webApiText == null
             || _webWarningText == null || _webNoteText == null || _webQrHint == null || _qrImage == null) return;
         bool running = _webPanel.IsRunning, lan = running && _webPanel.LanAccess, enabled = _settings.WebPanelEnabled;
+        // Подтверждённый PIN/QR перестаёт показываться, если меняется состояние доступа (сервер, LAN).
+        if (running != _webSecretLastRunning || lan != _webSecretLastLan)
+        {
+            _webShowSecret = false;
+            _webSecretLastRunning = running;
+            _webSecretLastLan = lan;
+        }
         // Один статус из четырёх по фактическому состоянию сервера, а не по одним только галочкам настроек.
         if (running)
         {
