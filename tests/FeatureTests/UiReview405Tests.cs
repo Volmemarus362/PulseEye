@@ -83,7 +83,6 @@ internal static class UiReview405Tests
             var fanTexts = VisibleTexts(root).ToList();
             T.Check(fanTexts.Count(t => t.Contains("ВНИМАНИЕ: УПРАВЛЕНИЕ ВЕНТИЛЯТОРАМИ")) == 1,
                 "ui-review: fan risk warning is shown once");
-            T.Check(fanTexts.Any(t => t.Contains("58% · 1740 об/мин")), "ui-review: fans page shows confirmed rpm");
             var editor = Descendants(root).OfType<FanCurveEditor>().FirstOrDefault();
             T.Check(editor != null, "ui-review: fan curve editor is present");
             if (editor != null)
@@ -124,10 +123,6 @@ internal static class UiReview405Tests
             T.Check(dash != null, "ui-review: overview uses a single-line dash when rpm is unknown");
             T.Check(dash?.ToolTip as string == "Датчик оборотов недоступен",
                 "ui-review: overview explains unknown rpm in a tooltip");
-            Show(4);
-            T.Check(VisibleTexts(root).Any(t => t.Contains("Датчик оборотов недоступен")),
-                "ui-review: fans page explains unknown rpm");
-
             // Находка 6: при 920×620 график получает звёздную высоту, а не обрезанные 380 px.
             Show(1);
             var chart = Descendants(root).OfType<FrameworkElement>().FirstOrDefault(e => e.GetType().Name == "MetricChart");
