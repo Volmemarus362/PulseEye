@@ -2,7 +2,9 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using PulseEye;
@@ -36,7 +38,7 @@ internal static class UiReview405Tests
             cfg.Normalize();
             using var monitor = new MonitorService();
             var snapshot = Snapshot();
-            typeof(MonitorService).GetProperty(nameof(MonitorService.Latest))!.SetValue(monitor, snapshot);
+            SetLatest(monitor, snapshot);
             var sessions = new SessionAnalyzer(10, TimeSpan.FromSeconds(3), data);
             var alerts = new AlertService();
             alerts.Evaluate(snapshot, cfg);
@@ -78,6 +80,10 @@ internal static class UiReview405Tests
                 var p = returnButton.TransformToAncestor(root).Transform(new Point(0, 0));
                 T.Check(p.Y + returnButton.ActualHeight <= 620.5, "ui-review: Auto button is reachable without scrolling at 920×620");
             }
+            var fanTexts = VisibleTexts(root).ToList();
+            T.Check(fanTexts.Count(t => t.Contains("ВНИМАНИЕ: УПРАВЛЕНИЕ ВЕНТИЛЯТОРАМИ")) == 1,
+                "ui-review: fan risk warning is shown once");
+            T.Check(fanTexts.Any(t => t.Contains("58% · 1740 об/мин")), "ui-review: fans page shows confirmed rpm");
             var editor = Descendants(root).OfType<FanCurveEditor>().FirstOrDefault();
             T.Check(editor != null, "ui-review: fan curve editor is present");
             if (editor != null)
@@ -87,7 +93,40 @@ internal static class UiReview405Tests
                 bool editable = editor.Focusable;
                 editor.SetEditable(false);
                 T.Check(!before && editable && !editor.Focusable, "ui-review: curve editor becomes keyboard-focusable only when editable");
+                editor.SetEditable(true);
+                int points = editor.Points.Count;
+                T.Check(editor.ApplyKey(Key.End, false) && editor.ApplyKey(Key.Insert, false) && editor.Points.Count == points + 1,
+                    "ui-review: keyboard Insert adds a curve point");
+                T.Check(editor.ApplyKey(Key.Delete, false) && editor.Points.Count == points,
+                    "ui-review: keyboard Delete removes the selected curve point");
+                editor.ApplyKey(Key.Home, false);
+                double temp = editor.Points[0].TempC;
+                T.Check(editor.ApplyKey(Key.Right, true) && editor.Points[0].TempC == temp + 5,
+                    "ui-review: keyboard right arrow edits the selected point");
+                editor.SetEditable(false);
             }
+
+            // Находки 1–2: «Обзор» и карточка оборудования различают подтверждённые 0 об/мин и отсутствие датчика.
+            Show(0);
+            T.Check(VisibleTexts(root).Any(t => t == "58% · 1740 об/мин"),
+                "ui-review: overview shows confirmed rpm on one line");
+            var zero = Snapshot();
+            zero.GpuFanRpm = 0;
+            SetLatest(monitor, zero);
+            Show(0);
+            T.Check(VisibleTexts(root).Any(t => t == "58% · 0 об/мин"),
+                "ui-review: overview keeps confirmed zero rpm instead of a dash");
+            var noRpm = Snapshot();
+            noRpm.GpuFanRpmKnown = false;
+            SetLatest(monitor, noRpm);
+            Show(0);
+            var dash = Descendants(root).OfType<TextBlock>().FirstOrDefault(tb => tb.Visibility == Visibility.Visible && tb.Text == "58% · —");
+            T.Check(dash != null, "ui-review: overview uses a single-line dash when rpm is unknown");
+            T.Check(dash?.ToolTip as string == "Датчик оборотов недоступен",
+                "ui-review: overview explains unknown rpm in a tooltip");
+            Show(4);
+            T.Check(VisibleTexts(root).Any(t => t.Contains("Датчик оборотов недоступен")),
+                "ui-review: fans page explains unknown rpm");
 
             // Находка 6: при 920×620 график получает звёздную высоту, а не обрезанные 380 px.
             Show(1);
@@ -106,6 +145,24 @@ internal static class UiReview405Tests
                 "ui-review: QR placeholder explains why it is empty");
             var showSecret = FindVisibleButton(root, "Показать PIN и QR-код");
             T.Check(showSecret != null, "ui-review: secret can still be revealed by an explicit command");
+            if (showSecret != null)
+            {
+                showSecret.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Pump();
+                T.Check(VisibleTexts(root).Any(t => t.Contains("PIN-код для доступа по сети")),
+                    "ui-review: explicit reveal shows the PIN row");
+                var lanToggle = Descendants(root).OfType<CheckBox>()
+                    .FirstOrDefault(c => c.Content is TextBlock tb && tb.Text == "Доступ из локальной сети (телефон, планшет)");
+                T.Check(lanToggle != null, "ui-review: LAN toggle exists");
+                if (lanToggle != null)
+                {
+                    lanToggle.IsChecked = false;
+                    lanToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Pump();
+                    T.Check(!VisibleTexts(root).Any(t => t.Contains("PIN-код для доступа по сети")) && FindVisibleButton(root, "Показать PIN и QR-код") != null,
+                        "ui-review: revealed PIN hides again after the LAN toggle changes");
+                }
+            }
 
             // Находка 12: у вкладок есть контрастный фокус-триггер в шаблоне.
             var nav = FindVisibleButton(root, "Обзор");
@@ -145,7 +202,7 @@ internal static class UiReview405Tests
     {
         Time = DateTime.Now, CpuLoad = 37.4, CpuTempC = 61, RamLoadPercent = 54, RamUsedGb = 17.3, RamTotalGb = 32,
         GpuOk = true, GpuName = "GeForce RTX 4070", GpuVendor = "NVIDIA", GpuLoad = 96, GpuTemp = 88, GpuTempSensorAvailable = true, GpuHotspotC = 97,
-        GpuMemUsedMb = 9321, GpuMemTotalMb = 12282, GpuPowerW = 214, GpuPowerLimitW = 220, GpuPowerMaxW = 242, GpuFanCount = 2, GpuFanPercent = 58, GpuFanRpm = 1740,
+        GpuMemUsedMb = 9321, GpuMemTotalMb = 12282, GpuPowerW = 214, GpuPowerLimitW = 220, GpuPowerMaxW = 242, GpuFanCount = 2, GpuFanPercent = 58, GpuFanRpm = 1740, GpuFanRpmKnown = true,
         GpuDriverVersion = "572.83", GpuClockGraphicsMhz = 2610, GpuClockMaxGraphicsMhz = 3105, GpuClockMemMhz = 10501, GpuClockMaxMemMhz = 10501,
         FpsOk = true, Fps = 143, FpsLabel = "cs2", FrametimeMs = 7, Low1Fps = 98, GpuBusyMs = 6.4, BottleneckLabel = "GPU",
         NetOk = true, NetDownMbps = 84.2, NetUpMbps = 6.1, PingOk = true, PingMs = 14, JitterMs = 1.4, ProcessGpuAvailable = true,
@@ -214,4 +271,7 @@ internal static class UiReview405Tests
         Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
         Dispatcher.PushFrame(frame);
     }
+
+    private static void SetLatest(MonitorService monitor, SensorSnapshot snapshot) =>
+        typeof(MonitorService).GetProperty(nameof(MonitorService.Latest))!.SetValue(monitor, snapshot);
 }

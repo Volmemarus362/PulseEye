@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using PulseEye;
 using PulseEye.Services;
 
@@ -34,6 +35,14 @@ internal static class Review405Tests
         string unknown = ControlCenterWindow.FanSpeedText(58, 0, false);
         T.Check(unknown.Contains("58%") && unknown.Contains("—") && unknown.Contains("Датчик оборотов недоступен"),
             "review: unknown fan rpm is an explicit dash with explanation");
+        string mainKnown = ControlCenterWindow.FanSpeedMainText(58, 1740, true);
+        T.Check(mainKnown == "58% · 1740 об/мин" && !mainKnown.Contains('\n'),
+            "review: fan main value is a single line with confirmed rpm");
+        T.Check(ControlCenterWindow.FanSpeedMainText(58, 0, true) == "58% · 0 об/мин",
+            "review: confirmed zero rpm stays a real value in the main line");
+        string mainUnknown = ControlCenterWindow.FanSpeedMainText(58, 0, false);
+        T.Check(mainUnknown == "58% · —" && !mainUnknown.Contains('\n'),
+            "review: unknown rpm main value is a single-line dash");
 
         T.Check(ControlCenterWindow.FanStatusView("auto", "Прошивка", GpuFanAutoState.Confirmed, false).Tone == PulseEye.FanStatusTone.Good,
             "review: confirmed Auto is green");
@@ -170,5 +179,12 @@ internal static class Review405Tests
             "review: OBS strip marks data stale when the feed stops");
         T.Check(panel.Contains("noCores") && !panel.Contains("undefined++"),
             "review: empty core list has an explanatory label");
+        foreach (var (name, html) in new[] { ("panel", panel), ("obs", obs) })
+        {
+            var ids = Regex.Matches(html, "id=\"([^\"]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).ToHashSet();
+            var used = Regex.Matches(html, "getElementById\\('([^']+)'\\)").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
+            var missing = used.Where(id => !ids.Contains(id)).ToList();
+            T.Check(used.Count > 0 && missing.Count == 0, $"review: every JS element id exists in {name} HTML [{string.Join(", ", missing)}]");
+        }
     }
 }

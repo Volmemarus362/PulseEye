@@ -241,27 +241,36 @@ public sealed class FanCurveEditor : FrameworkElement
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (!_editable || _points.Count < 2) return;
-        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-        switch (e.Key)
+        if (ApplyKey(e.Key, (Keyboard.Modifiers & ModifierKeys.Shift) != 0)) e.Handled = true;
+    }
+
+    /// <summary>
+    /// Обработка клавиши редактирования (без проверки фокуса): true — клавиша использована.
+    /// Используется OnKeyDown и тестами.
+    /// </summary>
+    internal bool ApplyKey(Key key, bool shift)
+    {
+        if (!_editable || _points.Count < 2) return false;
+        switch (key)
         {
-            case Key.Left: MoveTemp(-(shift ? 5 : 1)); e.Handled = true; break;
-            case Key.Right: MoveTemp(shift ? 5 : 1); e.Handled = true; break;
-            case Key.Up: MovePercent(shift ? 1 : 5); e.Handled = true; break;
-            case Key.Down: MovePercent(shift ? -1 : -5); e.Handled = true; break;
+            case Key.Left: MoveTemp(-(shift ? 5 : 1)); return true;
+            case Key.Right: MoveTemp(shift ? 5 : 1); return true;
+            case Key.Up: MovePercent(shift ? 1 : 5); return true;
+            case Key.Down: MovePercent(shift ? -1 : -5); return true;
             case Key.PageUp:
                 SelectPoint(_selIndex <= 0 ? _points.Count - 1 : _selIndex - 1);
-                e.Handled = true; break;
+                return true;
             case Key.PageDown:
                 SelectPoint(_selIndex < 0 || _selIndex >= _points.Count - 1 ? 0 : _selIndex + 1);
-                e.Handled = true; break;
-            case Key.Home: SelectPoint(0); e.Handled = true; break;
-            case Key.End: SelectPoint(_points.Count - 1); e.Handled = true; break;
+                return true;
+            case Key.Home: SelectPoint(0); return true;
+            case Key.End: SelectPoint(_points.Count - 1); return true;
             case Key.Insert:
-            case Key.Add: InsertPoint(); e.Handled = true; break;
+            case Key.Add: InsertPoint(); return true;
             case Key.Delete:
-            case Key.Subtract: DeletePoint(); e.Handled = true; break;
+            case Key.Subtract: DeletePoint(); return true;
         }
+        return false;
     }
 
     private void SelectPoint(int index)
