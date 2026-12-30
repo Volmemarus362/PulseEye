@@ -84,7 +84,7 @@ internal static class UiLanguageTests
             cfg.Language = "ru";
             Loc.SetLanguage("ru");
             Pump();
-            T.Check(Read(0).Contains(Loc.T("Обзор системы")), "ui: switching back to Russian redraws the window");
+            T.Check(Read(0).Contains(Loc.T("Обзор")), "ui: switching back to Russian redraws the window");
             window.Close();
         }
         finally

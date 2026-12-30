@@ -15,7 +15,8 @@ public sealed record HorizonPalette(
     string Id, string Name, string Description, string Subtitle,
     Color BgTop, Color BgBottom, Color Ink, Color Muted, Color Dim,
     Color Teal, Color Sky, Color Violet, Color Pink, Color Amber,
-    Color DeepHub, Color LogoA, Color LogoB, Color Border, Color TileBorder, Color Sheen, Color LabelColor);
+    Color DeepHub, Color LogoA, Color LogoB, Color Border, Color TileBorder, Color Sheen, Color LabelColor,
+    Color? Good = null);
 
 /// <summary>
 /// Horizon — горизонтальный аналоговый пульт. Каждый ресурс показан круговой шкалой
@@ -55,18 +56,28 @@ public sealed class HorizonTheme : WidgetTheme
         Painter.Col(166, 202, 255, 52), Painter.Col(166, 204, 255, 34), Painter.Col(210, 233, 255, 92), Painter.Col(174, 198, 226));
 
     public static readonly HorizonPalette ObsidianPalette = new(
-        "horizon-obsidian", "Obsidian", "Горизонтальный · холодное серебро", "OBSIDIAN · STEEL",
-        Painter.Col(14, 16, 21), Painter.Col(3, 4, 7), Painter.Col(241, 245, 249), Painter.Col(148, 163, 184), Painter.Col(100, 116, 139),
-        Painter.Col(125, 211, 252), Painter.Col(186, 200, 216), Painter.Col(203, 213, 225), Painter.Col(148, 163, 184), Painter.Col(226, 232, 240),
-        Painter.Col(8, 10, 14, 245), Painter.Col(203, 213, 225), Painter.Col(71, 85, 105),
-        Painter.Col(148, 163, 184, 64), Painter.Col(148, 163, 184, 34), Painter.Col(226, 232, 240, 86), Painter.Col(178, 195, 216));
+        "horizon-obsidian", "Obsidian", "Угольно-чёрный · холодное серебро", "OBSIDIAN · SYSTEM PULSE",
+        Painter.Col(6, 8, 12), Painter.Col(0, 1, 3), Painter.Col(248, 250, 252), Painter.Col(148, 163, 184), Painter.Col(100, 116, 139),
+        Painter.Col(226, 232, 240), Painter.Col(148, 163, 184), Painter.Col(203, 213, 225), Painter.Col(248, 113, 113), Painter.Col(251, 191, 36),
+        Painter.Col(16, 19, 26, 250), Painter.Col(226, 232, 240), Painter.Col(148, 163, 184),
+        Painter.Col(203, 213, 225, 56), Painter.Col(203, 213, 225, 34), Painter.Col(248, 250, 252, 86), Painter.Col(148, 163, 184),
+        Painter.Col(52, 211, 153));
 
     public static readonly HorizonPalette EmberPalette = new(
-        "horizon-ember", "Ember", "Горизонтальный · закатный янтарь", "EMBER · WARM ANALOG",
-        Painter.Col(35, 17, 19), Painter.Col(13, 6, 9), Painter.Col(255, 243, 232), Painter.Col(226, 178, 152), Painter.Col(160, 117, 99),
-        Painter.Col(251, 146, 60), Painter.Col(251, 191, 36), Painter.Col(244, 114, 182), Painter.Col(251, 113, 133), Painter.Col(253, 224, 71),
-        Painter.Col(26, 12, 14, 245), Painter.Col(251, 146, 60), Painter.Col(190, 24, 93),
-        Painter.Col(255, 190, 140, 58), Painter.Col(255, 200, 165, 34), Painter.Col(255, 226, 190, 92), Painter.Col(244, 198, 176));
+        "horizon-ember", "Ember", "Тёмный янтарь · тёплый закат", "EMBER",
+        Painter.Col(11, 12, 16), Painter.Col(7, 8, 11), Painter.Col(244, 239, 231), Painter.Col(143, 136, 124), Painter.Col(119, 115, 108),
+        Painter.Col(255, 177, 92), Painter.Col(255, 139, 77), Painter.Col(143, 184, 255), Painter.Col(255, 126, 112), Painter.Col(255, 177, 92),
+        Painter.Col(20, 22, 27, 245), Painter.Col(255, 177, 92), Painter.Col(255, 139, 77),
+        Painter.Col(255, 177, 92, 68), Painter.Col(255, 177, 92, 44), Painter.Col(244, 239, 231, 86), Painter.Col(143, 136, 124),
+        Painter.Col(126, 217, 160));
+
+    public static readonly HorizonPalette PaperPalette = new(
+        "horizon-paper", "Paper", "Светлая · тёплый фон и индиго", "СИСТЕМНЫЙ МОНИТОР",
+        Painter.Col(251, 249, 244), Painter.Col(242, 237, 228), Painter.Col(28, 25, 23), Painter.Col(100, 116, 139), Painter.Col(148, 163, 184),
+        Painter.Col(79, 70, 229), Painter.Col(234, 88, 12), Painter.Col(110, 74, 186), Painter.Col(220, 38, 38), Painter.Col(217, 119, 6),
+        Painter.Col(255, 255, 255, 250), Painter.Col(79, 70, 229), Painter.Col(234, 88, 12),
+        Painter.Col(120, 100, 70, 45), Painter.Col(35, 28, 18, 22), Painter.Col(255, 255, 255, 90), Painter.Col(100, 116, 139),
+        Painter.Col(22, 163, 74));
 
     public HorizonTheme() : this(AzurePalette) { }
 

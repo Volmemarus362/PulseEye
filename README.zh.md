@@ -165,7 +165,7 @@ Get-FileHash .\PulseEye-4.0.6-win-x64.zip -Algorithm SHA256
 
 ## 设置与数据存储
 
-设置文件：`%APPDATA%\PulseEye\settings.json`（原子写入）。若该目录不可用，则使用 `%LOCALAPPDATA%\PulseEye\settings.json` 或程序旁的 `data\settings.json`。如果启动时无法读取文件，自动保存在重启前会被暂停，控制中心会显示警告、`settings.json.bad-<日期-时间>` 备份路径以及「覆盖保存（带备份）」按钮。
+设置文件：`%APPDATA%\PulseEye\settings.json`（原子写入）。若该目录不可用，则使用 `%LOCALAPPDATA%\PulseEye\settings.json` 或程序旁的 `data\settings.json`。如果启动时无法读取文件，自动保存在重启前会被暂停，控制中心会显示警告、`settings.json.bad-<日期-时间>` 备份路径以及「覆盖保存（带备份）」按钮。设置只在程序启动时读取；在界面中修改会立即生效。若在 PulseEye 运行时手动编辑该文件，改动要等程序重启后才会应用（并且在界面中下一次保存时可能覆盖手动修改，因此请在关闭程序后再编辑文件）。
 
 保存内容：窗口位置与尺寸、格式、各格式的设计、紧凑条尺寸、指标顺序与可见性、所选磁盘、语言、透明度、刷新率、始终置顶、鼠标穿透、舌片状态与坐标、自启动、时钟显示、全局快捷键、托盘图标模式、历史长度、进程行数、风扇模式与阈值、Web 面板与 PIN、游戏配置、通知阈值、风扇曲线、Ping、任务栏迷你条设置，以及取消跟踪的游戏列表。旧版本的设置会自动读取，缺少的字段使用安全的默认值。游戏会话报告保存在同一数据目录的 `session-reports.json`。
 

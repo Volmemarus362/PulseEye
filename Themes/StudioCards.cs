@@ -234,7 +234,7 @@ internal sealed class StudioCardTheme : WidgetTheme
         bool gLoad = (bits & 1) != 0, gTemp = (bits & 2) != 0, gMem = (bits & 4) != 0, gPow = (bits & 8) != 0, gHot = (bits & 16) != 0;
         bool main = gLoad || gTemp;
         double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.11, 6, 11);
-        var accent = Painter.Col(45, 212, 191);
+        var accent = _k.Id is "ember" or "horizon-ember" ? _k.Tone(0) : Painter.Col(45, 212, 191);
         StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), true);
         double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
         double cy = card.Y + topPad + 25;
@@ -611,7 +611,7 @@ internal sealed class StudioCardTheme : WidgetTheme
     {
         bool showNet = (bits & 1) != 0, showPing = (bits & 2) != 0;
         double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.11, 6, 11);
-        var accent = _k.Tone(1);
+        var accent = _k.NetAccent();
         StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), false);
         double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
         double cy = card.Y + topPad + 25;

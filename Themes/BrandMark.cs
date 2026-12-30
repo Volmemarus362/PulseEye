@@ -20,6 +20,11 @@ internal readonly record struct BrandPalette(
         Color.FromRgb(0x4F, 0xB7, 0xFD), Color.FromRgb(0x34, 0x55, 0xDD), White,
         Color.FromRgb(0x49, 0x9A, 0xFA), Color.FromRgb(0x37, 0x7B, 0xF6), Amber);
 
+    /// <summary>Ember: янтарная плитка, тёмная обожжённая радужка и тёплый пульс — как в макете центра управления.</summary>
+    public static readonly BrandPalette Ember = new(
+        Color.FromRgb(0xFF, 0xCB, 0x79), Color.FromRgb(0xE0, 0x65, 0x2A), White,
+        Color.FromRgb(0x2A, 0x17, 0x08), Color.FromRgb(0x2A, 0x17, 0x08), Color.FromRgb(0xFF, 0xB1, 0x5C));
+
     public static BrandPalette For(StudioLook k)
     {
         Color a = k.Accent, b = k.Accent2;

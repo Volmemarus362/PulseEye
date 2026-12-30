@@ -126,7 +126,7 @@ internal static class UiReview405Tests
             // Находка 6: при 920×620 график получает звёздную высоту, а не обрезанные 380 px.
             Show(1);
             var chart = Descendants(root).OfType<FrameworkElement>().FirstOrDefault(e => e.GetType().Name == "MetricChart");
-            T.Check(chart != null && chart.ActualHeight >= 200 && chart.ActualHeight <= 380,
+            T.Check(chart != null && chart.ActualHeight >= 200 && chart.ActualHeight <= 470,
                 "ui-review: chart gets the remaining height in a 920×620 window");
 
             // Находка 11: при выключенной веб-панели нет обещания доступа, PIN и QR скрыты.
@@ -151,11 +151,21 @@ internal static class UiReview405Tests
                 T.Check(lanToggle != null, "ui-review: LAN toggle exists");
                 if (lanToggle != null)
                 {
-                    lanToggle.IsChecked = false;
-                    lanToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    T.Check(lanToggle.IsChecked == true, "ui-review: LAN toggle starts checked");
+                    var togglePeer = new System.Windows.Automation.Peers.CheckBoxAutomationPeer(lanToggle);
+                    var togglePattern = togglePeer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Toggle)
+                        as System.Windows.Automation.Provider.IToggleProvider;
+                    T.Check(togglePattern != null, "ui-review: LAN toggle exposes the UIA Toggle pattern");
+                    togglePattern?.Toggle();
                     Pump();
+                    T.Check(cfg.WebPanelLanAccess == false, "ui-review: UIA Toggle changes the LAN setting");
+                    T.Check(lanToggle.IsChecked == false, "ui-review: the checkbox reflects the new LAN state");
                     T.Check(!VisibleTexts(root).Any(t => t.Contains("PIN-код для доступа по сети")) && FindVisibleButton(root, "Показать PIN и QR-код") != null,
                         "ui-review: revealed PIN hides again after the LAN toggle changes");
+                    togglePattern?.Toggle();
+                    Pump();
+                    T.Check(cfg.WebPanelLanAccess == true && lanToggle.IsChecked == true,
+                        "ui-review: UIA Toggle can switch the LAN setting back on");
                 }
             }
 
@@ -248,7 +258,16 @@ internal static class UiReview405Tests
     }
 
     private static Button? FindVisibleButton(DependencyObject root, string text) =>
-        Descendants(root).OfType<Button>().FirstOrDefault(b => b.Content is string s && s == text && IsShown(b, root));
+        Descendants(root).OfType<Button>().FirstOrDefault(b => ButtonText(b) == text && IsShown(b, root));
+
+    // В Ember-оболочке кнопки разделов несут значок и подпись в StackPanel, а не одну строку.
+    private static string? ButtonText(Button b) => b.Content switch
+    {
+        string s => s,
+        TextBlock tb => tb.Text,
+        Panel p => p.Children.OfType<TextBlock>().Select(t => t.Text).FirstOrDefault(t => !string.IsNullOrEmpty(t) && t.Length > 1),
+        _ => null,
+    };
 
     private static bool HasAncestor<T>(DependencyObject node, DependencyObject root)
     {

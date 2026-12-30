@@ -347,19 +347,19 @@ public sealed class FanCurveEditor : FrameworkElement
         if (w < 80 || h < 80) return;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
-        var bg = new LinearGradientBrush(Color.FromRgb(10, 21, 36), Color.FromRgb(7, 15, 27), 90);
-        var stroke = new SolidColorBrush(Color.FromRgb(34, 58, 84));
+        var bg = new LinearGradientBrush(Color.FromRgb(20, 22, 27), Color.FromRgb(15, 16, 20), 90);
+        var stroke = new SolidColorBrush(Color.FromRgb(42, 44, 50));
         dc.DrawRoundedRectangle(bg, new Pen(stroke, 1), new Rect(0, 0, w, h), 12, 12);
         // Видимый контур фокуса для клавиатурного редактирования.
         if (IsKeyboardFocused && _editable)
-            dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(34, 211, 238)), 2), new Rect(1, 1, Math.Max(0, w - 2), Math.Max(0, h - 2)), 12, 12);
+            dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(255, 177, 92)), 2), new Rect(1, 1, Math.Max(0, w - 2), Math.Max(0, h - 2)), 12, 12);
 
         var r = PlotRect;
-        var gridPen = new Pen(new SolidColorBrush(Color.FromRgb(25, 45, 68)), 1) { DashStyle = new DashStyle(new double[] { 3, 4 }, 0) };
-        var axisBrush = new SolidColorBrush(Color.FromRgb(138, 168, 198));
-        var cyan = new SolidColorBrush(Color.FromRgb(34, 211, 238));
-        var amber = new SolidColorBrush(Color.FromRgb(251, 191, 36));
-        var ink = new SolidColorBrush(Color.FromRgb(241, 245, 249));
+        var gridPen = new Pen(new SolidColorBrush(Color.FromRgb(35, 37, 44)), 1) { DashStyle = new DashStyle(new double[] { 3, 4 }, 0) };
+        var axisBrush = new SolidColorBrush(Color.FromRgb(142, 138, 131));
+        var cyan = new SolidColorBrush(Color.FromRgb(255, 177, 92));
+        var amber = new SolidColorBrush(Color.FromRgb(126, 217, 160));
+        var ink = new SolidColorBrush(Color.FromRgb(240, 235, 227));
 
         // Горизонтальная сетка (% оборотов)
         for (int pct = 0; pct <= 100; pct += 20)
@@ -402,7 +402,7 @@ public sealed class FanCurveEditor : FrameworkElement
             }
             area.Freeze();
             line.Freeze();
-            var fill = new LinearGradientBrush(Color.FromArgb(95, 34, 211, 238), Color.FromArgb(5, 34, 211, 238), 90);
+            var fill = new LinearGradientBrush(Color.FromArgb(95, 255, 177, 92), Color.FromArgb(5, 255, 177, 92), 90);
             dc.DrawGeometry(fill, null, area);
             dc.DrawGeometry(null, new Pen(cyan, 2.2) { LineJoin = PenLineJoin.Round }, line);
         }
@@ -433,7 +433,7 @@ public sealed class FanCurveEditor : FrameworkElement
             if (_editable)
                 dc.DrawEllipse(active ? cyan : ink, new Pen(cyan, active ? 2.2 : 1.6), sp, rad, rad);
             else
-                dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(10, 24, 40)), new Pen(cyan, 1.8), sp, rad, rad);
+                dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(20, 22, 27)), new Pen(cyan, 1.8), sp, rad, rad);
             if (active)
             {
                 string tip = $"{Fmt.N(pt.TempC)}°C · {Fmt.N(pt.Percent)}%";
@@ -442,7 +442,7 @@ public sealed class FanCurveEditor : FrameworkElement
                 double tx = Math.Max(r.Left + 2, Math.Min(sp.X - ft.Width / 2, r.Right - ft.Width - 2));
                 double ty = sp.Y - ft.Height - 10;
                 if (ty < r.Top + 2) ty = sp.Y + 10;
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(220, 12, 27, 45)), new Pen(cyan, 1), new Rect(tx - 5, ty - 2, ft.Width + 10, ft.Height + 4), 5, 5);
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(220, 20, 22, 27)), new Pen(cyan, 1), new Rect(tx - 5, ty - 2, ft.Width + 10, ft.Height + 4), 5, 5);
                 dc.DrawText(ft, new Point(tx, ty));
             }
         }

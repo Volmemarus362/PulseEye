@@ -247,6 +247,13 @@ static void Check(bool condition, string name) => T.Check(condition, name);
     string api = await http.GetStringAsync("http://127.0.0.1:19845/api/snapshot");
     using var doc = JsonDocument.Parse(api);
     Check(doc.RootElement.GetProperty("gpu").GetProperty("load").GetDouble() == 64.0, "WebPanelServer /api/snapshot serves live JSON");
+    // Нет валидных измерений ping — lossPct не должен превращаться в «100% потерь».
+    server.PublishSnapshot(new SensorSnapshot { PingOk = false, PacketLossPercent = 100, NetOk = true, NetDownMbps = 1 });
+    string apiNoPing = await http.GetStringAsync("http://127.0.0.1:19845/api/snapshot");
+    using var docNoPing = JsonDocument.Parse(apiNoPing);
+    Check(docNoPing.RootElement.GetProperty("network").GetProperty("pingOk").GetBoolean() == false
+        && docNoPing.RootElement.GetProperty("network").GetProperty("lossPct").ValueKind == JsonValueKind.Null,
+        "WebPanelServer /api/snapshot: lossPct is null when ping failed");
     server.Stop();
 }
 

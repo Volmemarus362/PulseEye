@@ -184,22 +184,22 @@ internal static class StudioCompact
         }
         if (m.Gpu)
         {
-            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, "gpu", k.Horizon ? k.Accent : k.Tone(0));
+            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, "gpu", k.Tone(0));
             string main = GpuMain(s, m);
             string? sec = lay.SecondaryTemps && m.GpuLoad && m.GpuTemp ? GpuTempText(s) : null;
             Color mainColor = m.GpuLoad ? (s.GpuOk ? k.Text : k.Dim) : (s.GpuTempOk ? Painter.TempColor(s.GpuTemp) : k.Dim);
             Color? secColor = sec != null ? (s.GpuTempOk ? Painter.TempColor(s.GpuTemp) : k.Dim) : null;
-            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, main, sec, "GPU", mainColor, k.Horizon ? k.Accent : k.Tone(0), secColor, lay.TempFont, lay.TempGap);
+            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, main, sec, "GPU", mainColor, k.Tone(0), secColor, lay.TempFont, lay.TempGap);
             x += lay.GpuW + step;
         }
         if (m.Cpu)
         {
-            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, "cpu", k.Horizon ? k.Accent2 : k.Tone(1));
+            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, "cpu", k.Tone(1));
             string main = CpuMain(s, m);
             string? sec = lay.SecondaryTemps && m.CpuLoad && m.CpuTemp ? CpuTempText(s) : null;
             Color mainColor = m.CpuLoad ? k.Text : (s.CpuTempC.HasValue ? Painter.TempColor(s.CpuTempC.Value) : k.Dim);
             Color? secColor = sec != null ? (s.CpuTempC.HasValue ? Painter.TempColor(s.CpuTempC.Value) : k.Dim) : null;
-            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, main, sec, "CPU", mainColor, k.Horizon ? k.Accent2 : k.Tone(1), secColor, lay.TempFont, lay.TempGap);
+            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, main, sec, "CPU", mainColor, k.Tone(1), secColor, lay.TempFont, lay.TempGap);
             x += lay.CpuW + step;
         }
         if (m.Hid && batteries.Count == 0)

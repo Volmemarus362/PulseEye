@@ -27,6 +27,22 @@ public partial class SettingsWindow : Window
         HeaderGrid.Visibility = Visibility.Collapsed;
         ((Grid)RootFrame.Child).RowDefinitions[0].Height = new GridLength(0);
         ContentRoot.Margin = new Thickness(2, 2, 4, 2);
+        // В едином окне список показателей и блок настроек прокручиваются вместе: убираем
+        // внутренние скроллеры колонок, внешний общий скролл даёт вкладка «Настройки».
+        if (MetricsPanel.Parent is ScrollViewer metricsScroll)
+        {
+            metricsScroll.Content = null;
+            if (metricsScroll.Parent is DockPanel metricsHost)
+            {
+                metricsHost.Children.Remove(metricsScroll);
+                metricsHost.Children.Add(MetricsPanel);
+            }
+        }
+        if (OptionsScroll.Content is UIElement optionsContent)
+        {
+            OptionsScroll.Content = null;
+            OptionsCard.Child = optionsContent;
+        }
     }
     /// <summary>Отдаёт корневой элемент настроек для вкладки и освежает данные из модели.</summary>
     public FrameworkElement TakeEmbeddedContent()
@@ -123,30 +139,34 @@ public partial class SettingsWindow : Window
         var active = ThemeRegistry.For(_settings);
         ThemeSectionLabel.Text = Loc.T(horizontal ? "ДИЗАЙН · ГОРИЗОНТАЛЬНЫЙ" : "ДИЗАЙН · ВЕРТИКАЛЬНЫЙ");
         var themes = horizontal ? ThemeRegistry.Horizontal : ThemeRegistry.Vertical;
-        foreach (var theme in themes)
+        for (int index = 0; index < themes.Count; index++)
         {
-            bool light = IsLight(theme.PreviewTop);
+            var theme = themes[index];
+            // Кнопки дизайна в обоих форматах одинаковы по месту и цвету: берём внешний вид
+            // из вертикального набора (там те же шесть дизайнов в том же порядке).
+            var look = horizontal ? ThemeRegistry.Vertical[Math.Min(index, ThemeRegistry.Vertical.Count - 1)] : theme;
+            bool light = IsLight(look.PreviewTop);
             var titleBrush = new SolidColorBrush(light ? Color.FromRgb(30, 41, 59) : Color.FromRgb(248, 250, 252));
             var subBrush = new SolidColorBrush(light ? Color.FromRgb(100, 116, 139) : Color.FromRgb(160, 174, 192));
-            var accent = new LinearGradientBrush(Color.FromArgb(255, theme.PreviewAccent.R, theme.PreviewAccent.G, theme.PreviewAccent.B), Color.FromArgb(175, theme.PreviewAccent.R, theme.PreviewAccent.G, theme.PreviewAccent.B), 0);
+            var accent = new LinearGradientBrush(Color.FromArgb(255, look.PreviewAccent.R, look.PreviewAccent.G, look.PreviewAccent.B), Color.FromArgb(175, look.PreviewAccent.R, look.PreviewAccent.G, look.PreviewAccent.B), 0);
 
             var preview = new Grid();
-            preview.RowDefinitions.Add(new RowDefinition { Height = new GridLength(16) });
+            preview.RowDefinitions.Add(new RowDefinition { Height = new GridLength(9) });
             preview.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             preview.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var swatches = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            swatches.Children.Add(new Border { Width = 40, Height = 7, CornerRadius = new CornerRadius(4), Background = accent, VerticalAlignment = VerticalAlignment.Center });
-            swatches.Children.Add(new Border { Width = 22, Height = 5, CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(light ? Color.FromArgb(40, 15, 23, 42) : Color.FromArgb(135, 255, 255, 255)), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            swatches.Children.Add(new Border { Width = 22, Height = 4, CornerRadius = new CornerRadius(2), Background = accent, VerticalAlignment = VerticalAlignment.Center });
+            swatches.Children.Add(new Border { Width = 10, Height = 3, CornerRadius = new CornerRadius(1.5), Background = new SolidColorBrush(light ? Color.FromArgb(40, 15, 23, 42) : Color.FromArgb(135, 255, 255, 255)), Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
             preview.Children.Add(swatches);
 
             var name = new TextBlock
             {
-                Text = theme.Name,
-                FontSize = 13.5,
+                Text = look.Name,
+                FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = titleBrush,
-                Margin = new Thickness(0, 0, 0, 2),
+                Margin = new Thickness(0),
             };
             Grid.SetRow(name, 1);
             name.VerticalAlignment = VerticalAlignment.Bottom;
@@ -154,12 +174,12 @@ public partial class SettingsWindow : Window
 
             var desc = new TextBlock
             {
-                Text = Loc.T(theme.Description),
-                FontSize = 9.3,
+                Text = Loc.T(look.Description),
+                FontSize = 8,
                 Foreground = subBrush,
                 TextWrapping = TextWrapping.Wrap,
-                LineHeight = 12.4,
-                MaxHeight = 25,
+                LineHeight = 9.8,
+                MaxHeight = 19.6,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             Grid.SetRow(desc, 2);
@@ -169,10 +189,10 @@ public partial class SettingsWindow : Window
             {
                 Style = (Style)FindResource("ThemeCard"),
                 Content = preview,
-                Background = new SolidColorBrush(theme.PreviewTop),
+                Background = new SolidColorBrush(look.PreviewTop),
                 Tag = theme.Id,
-                BorderBrush = theme.Id == active.Id ? new SolidColorBrush(Color.FromRgb(56, 189, 248)) : new SolidColorBrush(Color.FromRgb(38, 53, 73)),
-                ToolTip = Loc.T(theme.Description),
+                BorderBrush = theme.Id == active.Id ? CenterStyle.Accent : CenterStyle.Line,
+                ToolTip = Loc.T(look.Description),
             };
             card.Click += ThemeCard_Click;
             _themeCards[theme.Id] = card;
@@ -186,8 +206,8 @@ public partial class SettingsWindow : Window
         _settings.Theme = id;
         if (_settings.Format == "horizontal") _settings.HorizontalTheme = id;
         else _settings.VerticalTheme = id;
-        var selected = new SolidColorBrush(Color.FromRgb(56, 189, 248));
-        var normal = new SolidColorBrush(Color.FromRgb(38, 53, 73));
+        var selected = CenterStyle.Accent;
+        var normal = CenterStyle.Line;
         foreach (var (themeId, button) in _themeCards)
             button.BorderBrush = themeId == id ? selected : normal;
         _onChanged();
@@ -197,11 +217,11 @@ public partial class SettingsWindow : Window
     {
         bool horizontal = _settings.Format == "horizontal";
         var onBg = ActiveFill();
-        var onBorder = new SolidColorBrush(Color.FromRgb(125, 211, 252));
-        var offBg = new SolidColorBrush(Color.FromRgb(16, 26, 43));
-        var offBorder = new SolidColorBrush(Color.FromRgb(35, 51, 72));
-        var offFg = new SolidColorBrush(Color.FromRgb(203, 216, 234));
-        var onFg = new SolidColorBrush(Color.FromRgb(6, 18, 28));
+        var onBorder = CenterStyle.Accent;
+        var offBg = CenterStyle.Field;
+        var offBorder = CenterStyle.Line;
+        var offFg = CenterStyle.Ink2;
+        var onFg = CenterStyle.OnAccent;
         FormatVerticalButton.Background = horizontal ? offBg : onBg;
         FormatVerticalButton.BorderBrush = horizontal ? offBorder : onBorder;
         FormatVerticalButton.Foreground = horizontal ? offFg : onFg;
@@ -228,11 +248,11 @@ public partial class SettingsWindow : Window
         int current = _settings.PollIntervalMs;
         Button[] buttons = { Poll250Button, Poll500Button, Poll1000Button, Poll2000Button };
         var onBg = ActiveFill();
-        var onBorder = new SolidColorBrush(Color.FromRgb(125, 211, 252));
-        var offBg = new SolidColorBrush(Color.FromRgb(16, 26, 43));
-        var offBorder = new SolidColorBrush(Color.FromRgb(35, 51, 72));
-        var offFg = new SolidColorBrush(Color.FromRgb(203, 216, 234));
-        var onFg = new SolidColorBrush(Color.FromRgb(6, 18, 28));
+        var onBorder = CenterStyle.Accent;
+        var offBg = CenterStyle.Field;
+        var offBorder = CenterStyle.Line;
+        var offFg = CenterStyle.Ink2;
+        var onFg = CenterStyle.OnAccent;
         foreach (var button in buttons)
         {
             bool active = int.TryParse(button.Tag as string, out int ms) && ms == current;
@@ -278,11 +298,11 @@ public partial class SettingsWindow : Window
     private void UpdateLanguageButtons()
     {
         var onBg = ActiveFill();
-        var onBorder = new SolidColorBrush(Color.FromRgb(125, 211, 252));
-        var offBg = new SolidColorBrush(Color.FromRgb(16, 26, 43));
-        var offBorder = new SolidColorBrush(Color.FromRgb(35, 51, 72));
-        var offFg = new SolidColorBrush(Color.FromRgb(203, 216, 234));
-        var onFg = new SolidColorBrush(Color.FromRgb(6, 18, 28));
+        var onBorder = CenterStyle.Accent;
+        var offBg = CenterStyle.Field;
+        var offBorder = CenterStyle.Line;
+        var offFg = CenterStyle.Ink2;
+        var onFg = CenterStyle.OnAccent;
         foreach (var (id, button) in _langButtons)
         {
             bool active = string.Equals(id, Loc.Language, StringComparison.OrdinalIgnoreCase);
@@ -306,7 +326,7 @@ public partial class SettingsWindow : Window
     /// <summary>Фирменная заливка выбранных сегментов: мягкий переход бирюзы в лазурь.</summary>
     private static LinearGradientBrush ActiveFill()
     {
-        var brush = new LinearGradientBrush(Color.FromRgb(45, 212, 191), Color.FromRgb(59, 130, 246), 0);
+        var brush = new LinearGradientBrush(CenterStyle.Accent.Color, CenterStyle.AccentHi.Color, 0);
         brush.Freeze();
         return brush;
     }
@@ -341,9 +361,9 @@ public partial class SettingsWindow : Window
     {
         _rows.Clear();
         MetricsPanel.Children.Clear();
-        var titles = new SolidColorBrush(Color.FromRgb(240, 246, 253));
-        var descs = new SolidColorBrush(Color.FromRgb(135, 157, 184));
-        var sepBrush = new SolidColorBrush(Color.FromRgb(29, 45, 66));
+        var titles = CenterStyle.Ink;
+        var descs = CenterStyle.Muted;
+        var sepBrush = CenterStyle.Line;
 
         foreach (var metricName in _settings.MetricOrder)
         {
@@ -482,7 +502,7 @@ public partial class SettingsWindow : Window
     {
         button.IsEnabled = enabled;
         button.Opacity = enabled ? 1.0 : 0.3;
-        button.Foreground = new SolidColorBrush(enabled ? Color.FromRgb(147, 197, 253) : Color.FromRgb(71, 85, 105));
+        button.Foreground = enabled ? CenterStyle.AccentHi : CenterStyle.Dim;
     }
 
     private void Metric_Changed(object sender, RoutedEventArgs e)
@@ -546,7 +566,7 @@ public partial class SettingsWindow : Window
             {
                 Text = Loc.T("Накопители не найдены или сведения ещё загружаются"),
                 FontSize = 10.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(124, 141, 163)),
+                Foreground = CenterStyle.Dim,
                 Margin = new Thickness(4, 2, 0, 2),
             });
             return;
@@ -660,13 +680,13 @@ public partial class SettingsWindow : Window
         if (ShortcutService.TryCreateDesktopShortcut(out string? path, out string? error))
         {
             CreateShortcutStatusText.Text = Loc.T("Ярлык создан на рабочем столе");
-            CreateShortcutStatusText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+            CreateShortcutStatusText.Foreground = CenterStyle.Good;
             CreateShortcutStatusText.ToolTip = path;
         }
         else
         {
             CreateShortcutStatusText.Text = Loc.Format("Не удалось создать ярлык: {0}", error);
-            CreateShortcutStatusText.Foreground = new SolidColorBrush(Color.FromRgb(251, 113, 133));
+            CreateShortcutStatusText.Foreground = CenterStyle.Bad;
             CreateShortcutStatusText.ToolTip = null;
         }
     }
@@ -746,7 +766,7 @@ public partial class SettingsWindow : Window
     {
         _helperState = (text, active, busy);
         HelperStatusText.Text = text;
-        HelperStatusText.Foreground = new SolidColorBrush(active ? Color.FromRgb(52, 211, 153) : Color.FromRgb(124, 141, 163));
+        HelperStatusText.Foreground = active ? CenterStyle.Good : CenterStyle.Dim;
         HelperButton.Content = Loc.T(busy ? "Запуск…" : active ? "Остановить помощника" : "Запустить с правами администратора");
         HelperButton.IsEnabled = !busy;
     }

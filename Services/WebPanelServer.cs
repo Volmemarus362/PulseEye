@@ -317,7 +317,7 @@ public sealed class WebPanelServer : IDisposable
                 pingOk = s.PingOk,
                 pingMs = s.PingMs,
                 jitterMs = s.JitterMs,
-                lossPct = s.PacketLossPercent,
+                lossPct = s.PingOk ? s.PacketLossPercent : (double?)null,
                 host = s.PingHost,
             },
             board = new { temp = s.BoardTempC },
@@ -985,7 +985,7 @@ function render(d){
     document.getElementById('n-ping').textContent=d.network.pingOk&&d.network.pingMs!=null?Math.round(d.network.pingMs)+' '+I18N.ms:'—';
     document.getElementById('n-dl').textContent='↓ '+(netOk?n1(d.network.downMbps)+' '+I18N.mbps:'—');
     document.getElementById('n-ul').textContent='↑ '+(netOk?n1(d.network.upMbps)+' '+I18N.mbps:'—');
-    document.getElementById('n-loss').textContent=d.network.pingOk?I18N.loss+' '+Math.round(d.network.lossPct)+'%':'';
+ document.getElementById('n-loss').textContent=d.network.pingOk&&d.network.lossPct!=null?I18N.loss+' '+Math.round(d.network.lossPct)+'%':'';
   }
   const list=d.batteries||[];
   document.getElementById('b-cnt').textContent=list.length;

@@ -125,6 +125,8 @@ public sealed class AppSettings
     public bool ShowHidBattery { get; set; } = true;
     /// <summary>Оформление окна центра: studio — тёмные панели центра, classic — оформление страницы настроек.</summary>
     public string UiStyle { get; set; } = "studio";
+    /// <summary>Стиль центра управления (как «Дизайн» в HTML-макете): ember, graphite, obsidian, neon, paper, midnight.</summary>
+    public string CenterStyle { get; set; } = "ember";
     /// <summary>Режим значка трея: default (логотип), gpu_temp, cpu_temp, ram.</summary>
     public string TrayIconMode { get; set; } = "gpu_temp";
     public bool HotkeysEnabled { get; set; } = true;
@@ -233,6 +235,21 @@ public sealed class AppSettings
         if (!enabled) DisabledMetrics.Add(name);
     }
 
+    /// <summary>Пересчёт ручных размеров при смене масштаба: обычное окно переходит на авто-раскладку,
+    /// а компактная полоска сохраняет свой размер пропорционально масштабу (с клампом в Normalize).</summary>
+    public void ApplyScaleChange(double oldScale, double newScale)
+    {
+        WindowWidth = null;
+        WindowHeight = null;
+        if (double.IsFinite(oldScale) && oldScale > 0 && double.IsFinite(newScale) && newScale > 0)
+        {
+            double ratio = newScale / oldScale;
+            if (CompactWidth is double cw) CompactWidth = Math.Round(cw * ratio);
+            if (CompactHeight is double ch) CompactHeight = Math.Round(ch * ratio);
+        }
+        Normalize();
+    }
+
     /// <summary>Дополняет порядок метрик новыми и убирает неизвестные.</summary>
     public void Normalize()
     {
@@ -241,14 +258,16 @@ public sealed class AppSettings
             // Миграция старых настроек, где был один общий Theme и не было форматов.
             string legacy = Theme ?? "graphite";
             VerticalTheme = string.Equals(legacy, "horizon", StringComparison.OrdinalIgnoreCase) ? "graphite" : legacy;
-            HorizontalTheme = "horizon";
+            HorizontalTheme = "horizon-graphite";
             Format = "vertical";
         }
         Format = string.Equals(Format, "horizontal", StringComparison.OrdinalIgnoreCase) ? "horizontal" : "vertical";
         VerticalTheme = (VerticalTheme ?? "").Trim().ToLowerInvariant();
         HorizontalTheme = (HorizontalTheme ?? "").Trim().ToLowerInvariant();
         if (VerticalTheme is not ("graphite" or "obsidian" or "neon" or "paper" or "midnight" or "ember")) VerticalTheme = "graphite";
-        if (HorizontalTheme is not ("horizon" or "horizon-obsidian" or "horizon-ember" or "horizon-graphite" or "horizon-neon" or "horizon-midnight")) HorizontalTheme = "horizon";
+        if (HorizontalTheme == "horizon") HorizontalTheme = "horizon-graphite";
+        if (HorizontalTheme is "graphite" or "obsidian" or "neon" or "paper" or "midnight" or "ember") HorizontalTheme = "horizon-" + HorizontalTheme;
+        if (HorizontalTheme is not ("horizon-graphite" or "horizon-obsidian" or "horizon-neon" or "horizon-paper" or "horizon-midnight" or "horizon-ember")) HorizontalTheme = "horizon-graphite";
         Theme = Format == "horizontal" ? HorizontalTheme : VerticalTheme;
         Scale = double.IsFinite(Scale) ? Math.Clamp(Scale, 0.6, 2.0) : 1.0;
         Language = Loc.Normalize(Language);
@@ -295,6 +314,7 @@ public sealed class AppSettings
         if (!double.IsFinite(BackgroundOpacity) || BackgroundOpacity is < 0.35 or > 1.0) BackgroundOpacity = 0.94;
         if (TrayIconMode is not ("default" or "gpu_temp" or "cpu_temp" or "ram")) TrayIconMode = "gpu_temp";
         if (UiStyle is not ("studio" or "classic")) UiStyle = "studio";
+        if (CenterStyle is not ("ember" or "graphite" or "obsidian" or "neon" or "paper" or "midnight")) CenterStyle = "ember";
         HotkeySettings = ValidHotkey(HotkeySettings, "Ctrl+Alt+S");
         HotkeyClickThrough = ValidHotkey(HotkeyClickThrough, "Ctrl+Alt+L");
         HotkeyToggleCompact = ValidHotkey(HotkeyToggleCompact, "Ctrl+Alt+H");

@@ -907,6 +907,9 @@ public sealed class NvmlSensor : IGpuFanDevice
     {
         try
         {
+            // Голое имя «nvml.dll» нельзя разрешать относительно текущего каталога: если CWD = System32,
+            // GetFullPath превратил бы его в полный путь внутри System32 и доверие выдалось бы даром.
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return false;
             string full = Path.GetFullPath(path);
             string sys = Path.GetFullPath(Environment.SystemDirectory);
             string prefix = sys.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;

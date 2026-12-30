@@ -64,6 +64,18 @@ internal static class SafetyTests
         T.Check(!s.WebPanelTheme.Contains('<') && s.WebPanelToken != "1", "settings: unsafe theme and weak PIN are replaced");
         T.Check(s.GameProfiles.Count == 1 && s.GameProfiles[0].FanMode == "", "settings: broken game profiles are dropped");
 
+        var compact = new AppSettings { Compact = true, CompactWidth = 400, CompactHeight = 40, WindowWidth = 500, WindowHeight = 300, Scale = 1.5 };
+        compact.ApplyScaleChange(1.0, 1.5);
+        T.Check(compact.WindowWidth == null && compact.WindowHeight == null, "settings: a scale change drops the manual window size");
+        T.Check(compact.CompactWidth == 600 && compact.CompactHeight == 60, "settings: the manual compact strip scales with the widget scale");
+        compact.ApplyScaleChange(1.5, 1.0);
+        T.Check(Math.Abs((compact.CompactWidth ?? 0) - 400) < 0.01 && Math.Abs((compact.CompactHeight ?? 0) - 40) < 0.01,
+            "settings: the compact strip returns to 400×40 when the scale goes back");
+        var autoCompact = new AppSettings { Compact = true, Scale = 2.0 };
+        autoCompact.ApplyScaleChange(1.0, 2.0);
+        T.Check(autoCompact.CompactWidth == null && autoCompact.CompactHeight == null,
+            "settings: an automatic compact layout stays automatic after a scale change");
+
         // Автозапуск: без файла настроек «выключено» — лишь значение по умолчанию, а не выбор
         // пользователя. Иначе первый запуск (или запуск из Windows после удаления файла) сам
         // удалял запись автозапуска.
@@ -663,6 +675,21 @@ internal static class SafetyTests
             T.Check(trusted.Invoke(null, new object[] { kernel }) is true, "nvml: an admin-protected System32 library is accepted");
         if (candidates.Length > 0 && trusted != null)
             T.Check(trusted.Invoke(null, new object[] { candidates[0] }) is true, "nvml: the first candidate is a trusted library");
+        if (trusted != null)
+        {
+            // С CWD = System32 относительный путь «nvml.dll» иначе указывал бы прямо на системную библиотеку.
+            string oldCwd = Directory.GetCurrentDirectory();
+            try
+            {
+                Directory.SetCurrentDirectory(Environment.SystemDirectory);
+                T.Check(trusted.Invoke(null, new object[] { "nvml.dll" }) is false && trusted.Invoke(null, new object[] { "kernel32.dll" }) is false,
+                    "nvml: a relative library name stays untrusted even from System32");
+                if (TrustedPath.IsAdminOnlyWritable(kernel))
+                    T.Check(trusted.Invoke(null, new object[] { kernel }) is true,
+                        "nvml: the full System32 path is still trusted from inside System32");
+            }
+            finally { Directory.SetCurrentDirectory(oldCwd); }
+        }
 
         // Сам запуск повышенного помощника из незащищённой копии отказывает до Process.Start (без окна UAC).
         if (!TrustedPath.IsProtectedInstallation(Environment.ProcessPath))

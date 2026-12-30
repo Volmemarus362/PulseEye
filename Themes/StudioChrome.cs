@@ -49,7 +49,9 @@ internal sealed class StudioLook
             case "ember":
             case "horizon-ember":
             {
-                Color[] fire = { Col(251,146,60), Col(245,158,11), Col(251,113,133), Col(253,224,71), Col(244,114,182), Col(251,191,36) };
+                // Тот же смысл цветов, что в центре управления Ember: ГП — янтарь,
+                // ЦП — зелёный, ОЗУ и накопители — голубой, плата — янтарь-2.
+                Color[] fire = { Col(255,177,92), Col(126,217,160), Col(143,184,255), Col(255,177,92), Col(255,177,92), Col(255,139,77) };
                 return fire[Math.Clamp(slot, 0, fire.Length - 1)];
             }
             case "paper":
@@ -66,6 +68,9 @@ internal sealed class StudioLook
 
     private static Color Col(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
 
+    /// <summary>Сетевой акцент: в Ember — голубой, как панель сети в центре управления; у остальных — слот ЦП.</summary>
+    public Color NetAccent() => Id.ToLowerInvariant() is "ember" or "horizon-ember" ? Col(132, 199, 255) : Tone(1);
+
     public static StudioLook From(ThemeSpec s) => new()
     {
         Id = s.Id, Title = s.HeaderTitle, Subtitle = s.HeaderSubtitle, Body = s.BodyFont, Num = s.NumFont,
@@ -80,13 +85,15 @@ internal sealed class StudioLook
     public static StudioLook From(HorizonPalette p) => new()
     {
         Id = p.Id, Title = "PulseEye", Subtitle = p.Subtitle, Body = "Segoe UI", Num = "Bahnschrift",
-        NumWeight = FontWeights.SemiBold, Light = false, Horizon = true,
+        NumWeight = FontWeights.SemiBold,
+        Light = 0.2126 * p.BgTop.R + 0.7152 * p.BgTop.G + 0.0722 * p.BgTop.B > 150,
+        Horizon = true,
         BgTop = p.BgTop, BgBottom = p.BgBottom, Border = p.Border,
         Card = Painter.Mix(p.BgTop, p.Ink, 0.035), CardBorder = p.TileBorder,
         Accent = p.Teal, Accent2 = p.Sky, Text = p.Ink, Muted = p.Muted, Dim = p.Dim,
-        Good = p.Teal, Warn = p.Amber, Bad = p.Pink, GlowA = p.Teal, GlowB = p.Violet,
+        Good = p.Good ?? p.Teal, Warn = p.Amber, Bad = p.Pink, GlowA = p.Teal, GlowB = p.Sky,
         Radius = 18, CardRadius = 16,
-        NoGlow = p.Id == "horizon-obsidian",
+        NoGlow = p.Id is "horizon-obsidian",
         Tinted = p.Id is "horizon-obsidian" or "horizon-neon" or "horizon-midnight" or "horizon-ember" or "horizon-graphite",
     };
 }
@@ -127,14 +134,15 @@ internal static class StudioDraw
         p.SetClipRounded(0, 0, w, h, k.Radius);
 
         // Мягкие цветные источники света: дают глубину, но не отвлекают от цифр.
+        bool ember = k.Id is "ember" or "horizon-ember";
         if (!k.NoGlow)
         {
-            Glow(p, w * 0.86, h * 0.02, Math.Max(120, Math.Min(w * 0.58, 360)), Math.Max(90, Math.Min(h * 0.45, 240)), k.GlowA, k.Light ? (byte)18 : (byte)43);
-            Glow(p, w * 0.08, h * 0.82, Math.Max(130, Math.Min(w * 0.62, 390)), Math.Max(100, Math.Min(h * 0.55, 270)), k.GlowB, k.Light ? (byte)13 : (byte)30);
+            Glow(p, w * 0.86, h * 0.02, Math.Max(120, Math.Min(w * 0.58, 360)), Math.Max(90, Math.Min(h * 0.45, 240)), k.GlowA, k.Light ? (byte)18 : ember ? (byte)10 : (byte)43);
+            Glow(p, w * 0.08, h * 0.82, Math.Max(130, Math.Min(w * 0.62, 390)), Math.Max(100, Math.Min(h * 0.55, 270)), k.GlowB, k.Light ? (byte)13 : ember ? (byte)7 : (byte)30);
         }
         if (!k.Light)
         {
-            Glow(p, w * 0.48, h * 1.04, Math.Max(100, w * 0.45), Math.Max(60, h * 0.30), k.Accent, (byte)13);
+            Glow(p, w * 0.48, h * 1.04, Math.Max(100, w * 0.45), Math.Max(60, h * 0.30), k.Accent, ember ? (byte)5 : (byte)13);
             // Тонкий световой блик по верхней кромке.
             var sheen = new LinearGradientBrush(
                 new GradientStopCollection
@@ -159,6 +167,8 @@ internal static class StudioDraw
 
     public static void Card(Painter p, StudioLook k, double x, double y, double w, double h, Color accent, double radius = 14, bool strong = false)
     {
+        // В Ember все карточки виджета — чёрные с янтарной обводкой, как в центре управления.
+        if (k.Id is "ember" or "horizon-ember") accent = k.Accent;
         var top = k.Light ? Painter.Mix(k.Card, accent, strong ? 0.075 : 0.035) : Painter.Mix(k.Card, accent, strong ? 0.105 : 0.05);
         var bottom = k.Light ? Painter.Mix(k.Card, k.BgBottom, 0.25) : Painter.Mix(k.Card, k.BgBottom, k.Horizon ? 0.35 : 0.42);
         p.RoundRect(Gradient(top, bottom, 90), Painter.Br(Painter.Mix(k.CardBorder, accent, strong ? 0.30 : 0.14)), 1, x, y, w, h, radius);

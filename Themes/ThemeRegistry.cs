@@ -89,48 +89,65 @@ public static class ThemeRegistry
             Name = "Ember",
             Description = "Тёмный янтарь · тёплый закат",
             Light = false, Glow = true,
-            BgTop = Painter.Col(35, 17, 19), BgBottom = Painter.Col(13, 6, 9), Border = Painter.Col(251, 146, 60, 78),
-            Card = Painter.Col(43, 23, 25, 244), CardBorder = Painter.Col(251, 146, 60, 52),
-            Chip = Painter.Col(255, 200, 150, 22),
-            Accent = Painter.Col(251, 146, 60), Accent2 = Painter.Col(251, 191, 36),
-            Text = Painter.Col(255, 244, 235), Muted = Painter.Col(222, 178, 154), Dim = Painter.Col(158, 114, 98),
-            Good = Painter.Col(110, 231, 183), Warn = Painter.Col(253, 224, 71), Bad = Painter.Col(251, 113, 133),
-            Radius = 19, CardRadius = 14, NumFont = "Bahnschrift",
+            BgTop = Painter.Col(11, 12, 16), BgBottom = Painter.Col(7, 8, 11), Border = Painter.Col(255, 177, 92, 68),
+            Card = Painter.Col(20, 22, 27, 244), CardBorder = Painter.Col(255, 177, 92, 44),
+            Chip = Painter.Col(255, 177, 92, 28),
+            Accent = Painter.Col(255, 177, 92), Accent2 = Painter.Col(255, 139, 77),
+            Text = Painter.Col(244, 239, 231), Muted = Painter.Col(143, 136, 124), Dim = Painter.Col(119, 115, 108),
+            Good = Painter.Col(126, 217, 160), Warn = Painter.Col(255, 177, 92), Bad = Painter.Col(255, 126, 112),
+            Radius = 16, CardRadius = 12, NumFont = "Bahnschrift",
             HeaderTitle = "PulseEye", HeaderSubtitle = "EMBER",
         }),
     };
 
-    /// <summary>Дизайны горизонтального формата: аналоговые шкалы со стрелками.</summary>
+    /// <summary>
+    /// Дизайны горизонтального формата: тот же набор и тот же порядок, что и у вертикальных
+    /// (Graphite, Obsidian, Neon, Paper, Midnight Pro, Ember), но аналоговые шкалы со стрелками.
+    /// </summary>
     public static readonly IReadOnlyList<WidgetTheme> Horizontal = new WidgetTheme[]
     {
-        new StudioHorizonTheme(HorizonTheme.AzurePalette),
-        new StudioHorizonTheme(HorizonTheme.ObsidianPalette),
-        new StudioHorizonTheme(HorizonTheme.EmberPalette),
         new StudioHorizonTheme(new HorizonPalette(
-            "horizon-graphite", "Graphite", "Тёмный графит · неоновый циан", "GRAPHITE",
-            Painter.Col(20,25,35), Painter.Col(7,10,16), Painter.Col(248,250,252), Painter.Col(148,163,184), Painter.Col(100,116,139),
-            Painter.Col(45,212,191), Painter.Col(56,189,248), Painter.Col(129,140,248), Painter.Col(244,114,182), Painter.Col(251,191,36),
-            Painter.Col(12,18,28,248), Painter.Col(56,189,248), Painter.Col(129,140,248),
-            Painter.Col(120,200,240,48), Painter.Col(120,200,240,34), Painter.Col(210,233,255,90), Painter.Col(166,198,226))),
+            "horizon-graphite", "Graphite", "Тёмный минимализм · неоновый циан", "СИСТЕМНЫЙ ПУЛЬС",
+            Painter.Col(20,25,35), Painter.Col(9,12,19), Painter.Col(248,250,252), Painter.Col(148,163,184), Painter.Col(100,116,139),
+            Painter.Col(56,189,248), Painter.Col(129,140,248), Painter.Col(167,139,250), Painter.Col(248,113,113), Painter.Col(251,191,36),
+            Painter.Col(37,41,50,250), Painter.Col(56,189,248), Painter.Col(129,140,248),
+            Painter.Col(255,255,255,40), Painter.Col(255,255,255,24), Painter.Col(248,250,252,86), Painter.Col(148,163,184),
+            Painter.Col(52,211,153))),
+        new StudioHorizonTheme(HorizonTheme.ObsidianPalette),
         new StudioHorizonTheme(new HorizonPalette(
             "horizon-neon", "Neon", "Киберпанк · фиолет и розовый неон", "NEON",
             Painter.Col(24,11,46), Painter.Col(6,4,15), Painter.Col(253,244,255), Painter.Col(196,181,253), Painter.Col(124,107,168),
-            Painter.Col(255,79,216), Painter.Col(34,211,238), Painter.Col(192,132,252), Painter.Col(244,114,182), Painter.Col(250,204,21),
-            Painter.Col(18,8,34,248), Painter.Col(255,79,216), Painter.Col(34,211,238),
-            Painter.Col(192,132,252,96), Painter.Col(244,114,182,48), Painter.Col(255,220,252,92), Painter.Col(220,200,255))),
+            Painter.Col(255,79,216), Painter.Col(34,211,238), Painter.Col(192,132,252), Painter.Col(251,113,133), Painter.Col(250,204,21),
+            Painter.Col(38,25,58,250), Painter.Col(255,79,216), Painter.Col(34,211,238),
+            Painter.Col(192,132,252,92), Painter.Col(244,114,182,46), Painter.Col(253,244,255,86), Painter.Col(196,181,253),
+            Painter.Col(52,211,153))),
+        new StudioHorizonTheme(HorizonTheme.PaperPalette),
         new StudioHorizonTheme(new HorizonPalette(
             "horizon-midnight", "Midnight Pro", "Глубокий синий · платина и лёд", "MIDNIGHT",
             Painter.Col(10,22,40), Painter.Col(3,8,18), Painter.Col(240,249,255), Painter.Col(148,180,205), Painter.Col(91,122,148),
-            Painter.Col(34,211,238), Painter.Col(96,165,250), Painter.Col(129,140,248), Painter.Col(103,232,249), Painter.Col(251,191,36),
-            Painter.Col(5,14,28,248), Painter.Col(34,211,238), Painter.Col(96,165,250),
-            Painter.Col(125,211,252,70), Painter.Col(125,211,252,40), Painter.Col(190,230,255,92), Painter.Col(168,207,235))),
+            Painter.Col(34,211,238), Painter.Col(96,165,250), Painter.Col(129,140,248), Painter.Col(248,113,113), Painter.Col(251,191,36),
+            Painter.Col(19,33,53,250), Painter.Col(34,211,238), Painter.Col(96,165,250),
+            Painter.Col(125,211,252,70), Painter.Col(125,211,252,42), Painter.Col(240,249,255,86), Painter.Col(148,180,205),
+            Painter.Col(52,211,153))),
+        new StudioHorizonTheme(HorizonTheme.EmberPalette),
     };
 
     public static readonly IReadOnlyList<WidgetTheme> All = Vertical.Concat(Horizontal).ToArray();
 
-    public static WidgetTheme Get(string? id) => All.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase)) ?? All[0];
+    /// <summary>Старый горизонтальный дизайн «Horizon»: оставлен для совместимости, в списке выбора его нет.</summary>
+    private static readonly WidgetTheme ClassicHorizon = new StudioHorizonTheme(HorizonTheme.AzurePalette);
 
-    public static WidgetTheme For(AppSettings cfg) => cfg.Format == "horizontal"
-        ? Horizontal.FirstOrDefault(t => string.Equals(t.Id, cfg.HorizontalTheme, StringComparison.OrdinalIgnoreCase)) ?? Horizontal[0]
-        : Vertical.FirstOrDefault(t => string.Equals(t.Id, cfg.VerticalTheme, StringComparison.OrdinalIgnoreCase)) ?? Vertical[0];
+    public static WidgetTheme Get(string? id) => string.Equals(id, "horizon", StringComparison.OrdinalIgnoreCase)
+        ? ClassicHorizon
+        : All.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase)) ?? All[0];
+
+    public static WidgetTheme For(AppSettings cfg)
+    {
+        if (cfg.Format != "horizontal")
+            return Vertical.FirstOrDefault(t => string.Equals(t.Id, cfg.VerticalTheme, StringComparison.OrdinalIgnoreCase)) ?? Vertical[0];
+        string id = cfg.HorizontalTheme ?? "";
+        if (id is "graphite" or "obsidian" or "neon" or "paper" or "midnight" or "ember") id = "horizon-" + id;
+        if (string.Equals(id, "horizon", StringComparison.OrdinalIgnoreCase)) id = "horizon-graphite";
+        return Horizontal.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Horizontal[0];
+    }
 }

@@ -212,13 +212,16 @@ internal sealed class GameProfilesEditor : StackPanel
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var enabled = new CheckBox { IsChecked = profile.Enabled, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), ToolTip = Loc.T("Профиль включён") };
-        enabled.Click += (_, _) =>
+        enabled.Checked += (_, _) => ApplyEnabled(true);
+        enabled.Unchecked += (_, _) => ApplyEnabled(false);
+        void ApplyEnabled(bool isEnabled)
         {
+            if (profile.Enabled == isEnabled) return;
             var changed = Copy(profile);
-            changed.Enabled = enabled.IsChecked == true;
+            changed.Enabled = isEnabled;
             if (ReferenceEquals(_editing, profile)) _editing = changed;
             Store(_settings.GameProfiles.Select(p => ReferenceEquals(p, profile) ? changed : p));
-        };
+        }
         grid.Children.Add(enabled);
 
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Opacity = profile.Enabled ? 1 : 0.55 };

@@ -606,19 +606,15 @@ public partial class MainWindow : Window
         {
             compactAnchor = View.PointToScreen(View.LogicalToView(new Point(oldToggle.X + oldToggle.Width / 2.0, oldToggle.Y + oldToggle.Height / 2.0)));
         }
+        double oldScale = _lastScale;
         _lastFormat = _settings.Format;
         _lastThemeId = _theme.Id;
         _lastCompact = _settings.Compact;
         _lastScale = _settings.Scale;
-        // Ручной размер принадлежит конкретному формату/масштабу. Смена формата или ползунка
-        // возвращает автоматическую раскладку, а размеры компактной полоски запоминаются отдельно.
-        if (scaleChanged && !_resizeActive)
-        {
-            _settings.WindowWidth = null;
-            _settings.WindowHeight = null;
-            _settings.CompactWidth = null;
-            _settings.CompactHeight = null;
-        }
+        // Ручной размер принадлежит конкретному формату/масштабу. Смена формата возвращает
+        // автоматическую раскладку, а смена масштаба пересчитывает ручной компактный размер
+        // пропорционально и не теряет его (иначе 400×40 после 100→150→100 стал бы 660×60).
+        if (scaleChanged && !_resizeActive) _settings.ApplyScaleChange(oldScale, _settings.Scale);
         if (formatChanged && !_settings.Compact)
         {
             _settings.WindowWidth = null;

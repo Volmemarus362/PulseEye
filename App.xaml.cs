@@ -119,6 +119,7 @@ public partial class App : Application
         ZoneUnblocker.TryClearOwnDirectory();
         _settings = _store.Load();
         _settingsLoaded = true;
+        Themes.CenterStyle.Apply(_settings.CenterStyle);
         // Если профиль пришёл из запасного каталога (например, после сбоя записи в Roaming),
         // закрепляем его в основном: иначе сохранения уйдут в запасной файл, а после
         // перезагрузки старый файл в основном каталоге мог бы снова «перебить» свежий.
@@ -513,7 +514,7 @@ public partial class App : Application
         if (_controlCenter == null)
         {
             EnsureHistory();
-        _controlCenter = new ControlCenterWindow(_monitor, _journal!, _sessions!, _settings, ApplySettings, ShowSettings, () => _ = ToggleHelperAsync(), InstallUpdate, _alerts, _webPanel, _profiles, _store);
+        _controlCenter = new ControlCenterWindow(_monitor, _journal!, _sessions!, _settings, ApplySettings, ShowSettings, () => _ = ToggleHelperAsync(), InstallUpdate, _alerts, _webPanel, _profiles, _store, ShowControlCenter);
             _settingsWindow = _controlCenter.SettingsView;
             UpdateHelperUi();
             _controlCenter.Closed += (_, _) =>

@@ -159,40 +159,20 @@ internal sealed class StudioHorizonTheme : WidgetTheme
         }
     }
 
-    private Color Accent(HorizonPanelKind kind) => kind switch
+    // Те же цвета по смыслу, что и у карточек вертикального дизайна:
+    // 0 — ГП, 1 — ЦП, 2 — ОЗУ, 3 — FPS, 4 — накопители, 5 — плата/доп.
+    private int ToneSlot(HorizonPanelKind kind) => kind switch
     {
-        HorizonPanelKind.GpuLoad => _pal.Teal,
-        HorizonPanelKind.GpuTemp => _pal.Amber,
-        HorizonPanelKind.GpuHotspot => Painter.Mix(_pal.Amber, _pal.Pink, 0.55),
-        HorizonPanelKind.GpuMemory => Painter.Mix(_pal.Teal, _pal.Sky, 0.4),
-        HorizonPanelKind.GpuPower => _pal.Amber,
-        HorizonPanelKind.CpuLoad => _pal.Sky,
-        HorizonPanelKind.CpuTemp => _pal.Pink,
-        HorizonPanelKind.CpuCores => _pal.Sky,
-        HorizonPanelKind.RamUsage => _pal.Violet,
-        HorizonPanelKind.RamSpeed => _pal.Violet,
-        HorizonPanelKind.Fps => _pal.Teal,
-        HorizonPanelKind.Storage => _pal.Sky,
-        HorizonPanelKind.Network => _pal.Sky,
-        HorizonPanelKind.Ping => _pal.Teal,
-        _ => _pal.Pink,
+        HorizonPanelKind.GpuLoad or HorizonPanelKind.GpuTemp or HorizonPanelKind.GpuHotspot
+            or HorizonPanelKind.GpuMemory or HorizonPanelKind.GpuPower => 0,
+        HorizonPanelKind.CpuLoad or HorizonPanelKind.CpuTemp or HorizonPanelKind.CpuCores => 1,
+        HorizonPanelKind.RamUsage or HorizonPanelKind.RamSpeed => 2,
+        HorizonPanelKind.Fps or HorizonPanelKind.Ping => 3,
+        HorizonPanelKind.Storage => 4,
+        _ => 5,
     };
-    private Color Accent2(HorizonPanelKind kind) => kind switch
-    {
-        HorizonPanelKind.GpuLoad => _pal.Sky,
-        HorizonPanelKind.GpuTemp => _pal.Pink,
-        HorizonPanelKind.GpuHotspot => _pal.Amber,
-        HorizonPanelKind.GpuMemory => _pal.Sky,
-        HorizonPanelKind.GpuPower => _pal.Pink,
-        HorizonPanelKind.CpuLoad => _pal.Teal,
-        HorizonPanelKind.CpuTemp => _pal.Amber,
-        HorizonPanelKind.CpuCores => _pal.Teal,
-        HorizonPanelKind.RamUsage => _pal.Sky,
-        HorizonPanelKind.RamSpeed => _pal.Pink,
-        HorizonPanelKind.Fps => _pal.Sky,
-        HorizonPanelKind.Storage => _pal.Teal,
-        _ => _pal.Amber,
-    };
+    private Color Accent(HorizonPanelKind kind) => kind == HorizonPanelKind.Network ? _k.NetAccent() : _k.Tone(ToneSlot(kind));
+    private Color Accent2(HorizonPanelKind kind) => Painter.Mix(Accent(kind), _k.Text, _k.Light ? 0.05 : 0.35);
     private string PanelTitle(HorizonPanelKind kind) => Loc.T(kind switch
     {
         HorizonPanelKind.GpuLoad => "ЗАГРУЗКА GPU",
