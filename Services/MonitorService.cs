@@ -141,7 +141,7 @@ public sealed class MonitorService : IDisposable
                 // сверим его с фактическим лимитом при следующем чтении. Команды профиля (waitForHelper)
                 // сюда не попадают: их подтверждает сам профиль.
                 double stock = reading is { PowerDefaultW: > 0 } ? reading.PowerDefaultW : reading?.PowerLimitW ?? 0;
-                int target = res.AppliedPercent is int watts && stock > 0
+                int target = res.AppliedPowerWatts is int watts && stock > 0
                     ? (int)Math.Round(watts * 100.0 / stock)
                     : percent ?? 100;
                 lock (_powerConfirmSync) _pendingManualPowerPercent = target;
@@ -323,6 +323,10 @@ public sealed class MonitorService : IDisposable
         }
         else s.GpuStatus = _gpu.Status;
 
+        var hp = _helper.Payload;
+        // Как и на полном пути: без NVML берём GPU из помощника (LHM) или счётчиков Windows.
+        if (!s.GpuOk) ApplyNonNvidiaGpuFallback(s, hp?.Gpu);
+
         Array.Copy(_cpuHistory, 1, _cpuHistory, 0, HistoryLength - 1);
         Array.Copy(_gpuHistory, 1, _gpuHistory, 0, HistoryLength - 1);
         _cpuHistory[^1] = s.CpuLoad;
@@ -330,7 +334,6 @@ public sealed class MonitorService : IDisposable
         s.CpuHistory = (double[])_cpuHistory.Clone();
         s.GpuHistory = (double[])_gpuHistory.Clone();
 
-        var hp = _helper.Payload;
         if (hp != null)
         {
             if (hp.GpuHotspotC is > 0 and < 150) s.GpuHotspotC = hp.GpuHotspotC;

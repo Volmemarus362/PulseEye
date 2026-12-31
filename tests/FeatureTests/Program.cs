@@ -237,24 +237,31 @@ static void Check(bool condition, string name) => T.Check(condition, name);
     using var server = new WebPanelServer();
     bool started = server.Start(19845, lanAccess: false, "horizon");
     Check(started && server.IsRunning, "WebPanelServer started on localhost:19845");
-    server.PublishSnapshot(new SensorSnapshot { GpuOk = true, GpuName = "RTX 4070 Ti", GpuLoad = 64, GpuTemp = 62, CpuLoad = 28, NetOk = true, NetDownMbps = 42.5, PingOk = true, PingMs = 14 });
+    if (started && server.IsRunning)
+    {
+        server.PublishSnapshot(new SensorSnapshot { GpuOk = true, GpuName = "RTX 4070 Ti", GpuLoad = 64, GpuTemp = 62, CpuLoad = 28, NetOk = true, NetDownMbps = 42.5, PingOk = true, PingMs = 14 });
 
-    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-    string html = await http.GetStringAsync("http://127.0.0.1:19845/");
-    Check(html.Contains("PulseEye SensorPanel") && html.Contains("/ws"), "WebPanelServer / returns SensorPanel HTML");
-    string obs = await http.GetStringAsync("http://127.0.0.1:19845/obs");
-    Check(obs.Contains("PulseEye · OBS Overlay") && obs.Contains("background:transparent"), "WebPanelServer /obs returns transparent OBS overlay");
-    string api = await http.GetStringAsync("http://127.0.0.1:19845/api/snapshot");
-    using var doc = JsonDocument.Parse(api);
-    Check(doc.RootElement.GetProperty("gpu").GetProperty("load").GetDouble() == 64.0, "WebPanelServer /api/snapshot serves live JSON");
-    // Нет валидных измерений ping — lossPct не должен превращаться в «100% потерь».
-    server.PublishSnapshot(new SensorSnapshot { PingOk = false, PacketLossPercent = 100, NetOk = true, NetDownMbps = 1 });
-    string apiNoPing = await http.GetStringAsync("http://127.0.0.1:19845/api/snapshot");
-    using var docNoPing = JsonDocument.Parse(apiNoPing);
-    Check(docNoPing.RootElement.GetProperty("network").GetProperty("pingOk").GetBoolean() == false
-        && docNoPing.RootElement.GetProperty("network").GetProperty("lossPct").ValueKind == JsonValueKind.Null,
-        "WebPanelServer /api/snapshot: lossPct is null when ping failed");
-    server.Stop();
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        string html = await http.GetStringAsync("http://127.0.0.1:19845/");
+        Check(html.Contains("PulseEye SensorPanel") && html.Contains("/ws"), "WebPanelServer / returns SensorPanel HTML");
+        string obs = await http.GetStringAsync("http://127.0.0.1:19845/obs");
+        Check(obs.Contains("PulseEye · OBS Overlay") && obs.Contains("background:transparent"), "WebPanelServer /obs returns transparent OBS overlay");
+        string api = await http.GetStringAsync("http://127.0.0.1:19845/api/snapshot");
+        using var doc = JsonDocument.Parse(api);
+        Check(doc.RootElement.GetProperty("gpu").GetProperty("load").GetDouble() == 64.0, "WebPanelServer /api/snapshot serves live JSON");
+        // Нет валидных измерений ping — lossPct не должен превращаться в «100% потерь».
+        server.PublishSnapshot(new SensorSnapshot { PingOk = false, PacketLossPercent = 100, NetOk = true, NetDownMbps = 1 });
+        string apiNoPing = await http.GetStringAsync("http://127.0.0.1:19845/api/snapshot");
+        using var docNoPing = JsonDocument.Parse(apiNoPing);
+        Check(docNoPing.RootElement.GetProperty("network").GetProperty("pingOk").GetBoolean() == false
+            && docNoPing.RootElement.GetProperty("network").GetProperty("lossPct").ValueKind == JsonValueKind.Null,
+            "WebPanelServer /api/snapshot: lossPct is null when ping failed");
+        server.Stop();
+    }
+    else
+    {
+        Check(false, "WebPanelServer: port 19845 is busy, HTTP checks skipped");
+    }
 }
 
 // 11. 10-language Localization coverage

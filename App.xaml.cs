@@ -23,7 +23,8 @@ public partial class App : Application
     private EventWaitHandle? _exitEvent;
     private MonitorService? _monitor;
     private MainWindow? _main;
-    private SettingsWindow? _settingsWindow;
+    // Окно настроек пересоздаётся при смене языка, поэтому всегда берём актуальное из центра управления.
+    private SettingsWindow? _settingsWindow => _controlCenter?.SettingsView;
     private ControlCenterWindow? _controlCenter;
     private TrayService? _tray;
     private HistoryJournal? _journal;
@@ -36,6 +37,7 @@ public partial class App : Application
     private AppSettings _settings = new();
     // Помощник (--helper) и служебные запуски не читают настройки: их заводской объект нельзя сохранять поверх профиля пользователя.
     private bool _settingsLoaded;
+    private bool _startupCompleted;
     private volatile bool _exiting;
     private int _uiUpdatePending;
     private DispatcherTimer? _saveTimer;
@@ -231,6 +233,7 @@ public partial class App : Application
         }));
         if (e.Args.Any(a => string.Equals(a, "--control-center", StringComparison.OrdinalIgnoreCase)))
             Dispatcher.BeginInvoke(new Action(ShowControlCenter));
+        _startupCompleted = true;
     }
 
     private const string EnableAutoStartFlag = "--enable-autostart";
@@ -514,12 +517,10 @@ public partial class App : Application
         if (_controlCenter == null)
         {
             EnsureHistory();
-        _controlCenter = new ControlCenterWindow(_monitor, _journal!, _sessions!, _settings, ApplySettings, ShowSettings, () => _ = ToggleHelperAsync(), InstallUpdate, _alerts, _webPanel, _profiles, _store, ShowControlCenter);
-            _settingsWindow = _controlCenter.SettingsView;
+            _controlCenter = new ControlCenterWindow(_monitor, _journal!, _sessions!, _settings, ApplySettings, ShowSettings, () => _ = ToggleHelperAsync(), InstallUpdate, _alerts, _webPanel, _profiles, _store, ShowControlCenter);
             UpdateHelperUi();
             _controlCenter.Closed += (_, _) =>
             {
-                if (ReferenceEquals(_settingsWindow, _controlCenter?.SettingsView)) _settingsWindow = null;
                 _controlCenter = null;
             };
             _controlCenter.Show();
@@ -799,12 +800,18 @@ public partial class App : Application
                 if (restore.SetGpuPowerLimitPercent.HasValue || restore.RestoreStockPowerLimit)
                 {
                     var profiles = _profiles;
-                    _ = _monitor?.SetGpuPowerLimitPercentAsync(restore.SetGpuPowerLimitPercent)
-                        .ContinueWith(t =>
-                        {
-                            // Сбой задачи не должен превращаться в AggregateException из ContinueWith.
-                            if (t.IsCompletedSuccessfully && t.Result.Ok) profiles.ConfirmPowerLimitReturned();
-                        }, TaskContinuationOptions.ExecuteSynchronously);
+                    // Возврат лимита должен завершиться до освобождения профилей и монитора, иначе команда теряется.
+                    // Команда выполняется в фоновой цепочке (TaskScheduler.Default), поэтому ждём здесь безопасно.
+                    Task<FanCommandResult>? restoreTask = null;
+                    try { restoreTask = _monitor?.SetGpuPowerLimitPercentAsync(restore.SetGpuPowerLimitPercent); } catch { }
+                    if (restoreTask != null && !restoreTask.IsCompleted)
+                    {
+                        try { restoreTask.Wait(TimeSpan.FromSeconds(3)); } catch { }
+                    }
+                    if (restoreTask != null && restoreTask.IsCompletedSuccessfully && restoreTask.Result.Ok && profiles != null)
+                    {
+                        try { profiles.ConfirmPowerLimitReturned(); } catch { }
+                    }
                 }
             }
         }
@@ -878,6 +885,20 @@ public partial class App : Application
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         LogAppError("DispatcherUnhandledException", e.Exception);
+        if (!_startupCompleted)
+        {
+            // Сбой при запуске: нельзя оставлять скрытый процесс без окна и трея с занятым мьютексом.
+            e.Handled = true;
+            try { _monitor?.ReleaseFanOnCrash(); } catch { }
+            if (_settingsLoaded && !_exiting)
+            {
+                try { ExitApplication(); }
+                catch { try { Shutdown(1); } catch { } }
+                return;
+            }
+            try { Shutdown(1); } catch { }
+            return;
+        }
         // Не даём единичному сбою в обработчике UI молча завершить виджет, но всегда фиксируем стек в crash.log.
         e.Handled = true;
     }

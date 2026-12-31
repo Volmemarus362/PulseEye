@@ -10,9 +10,16 @@ public sealed record GpuFanPolicy(string Mode, int ManualPercent = 50, double Ma
 
     /// <summary>Режим из настроек; <paramref name="mode"/> подставляется вместо сохранённого (профиль игры).</summary>
     public static GpuFanPolicy From(AppSettings s, string? mode = null) => new(
-        string.IsNullOrWhiteSpace(mode) ? s.FanMode : mode.Trim().ToLowerInvariant(),
+        NormalizeMode(string.IsNullOrWhiteSpace(mode) ? s.FanMode : mode),
         s.FanManualPercent, s.FanMaxTempC, s.FanHysteresisC,
         s.CustomFanCurve.Select(p => new FanCurvePointDto { TempC = p.TempC, Percent = p.Percent }).ToArray(), s.FanTempSource);
+
+    /// <summary>Режим всегда в каноническом виде: «Auto»/« Quiet»/пусто/неизвестное значение — «auto».</summary>
+    private static string NormalizeMode(string? mode)
+    {
+        string value = (mode ?? "").Trim().ToLowerInvariant();
+        return value is "auto" or "manual" or "quiet" or "game" or "max" or "custom" ? value : "auto";
+    }
 
     public bool IsAuto => Mode == "auto";
 
@@ -251,12 +258,13 @@ public sealed class GpuFanSupervisor
             var reply = _send(new FanCommandRequest { Cmd = "gpu_power_limit", Watts = watts });
             res = reply.Ok
                 ? new FanCommandResult(true, LocText.Empty, null)
-                : new FanCommandResult(false, reply.Error, appliedWatts)
+                : new FanCommandResult(false, reply.Error, null)
                 {
                     ErrorCode = reply.Reached ? 0 : NvmlSensor.NoPermission,
                     // A5: помощник получил команду, но ответа нет. Результат сверим по следующему чтению лимита.
                     // Явный отрицательный ответ помощника — уже известный отказ, его подтверждать не нужно.
                     Unconfirmed = reply.Reached && reply.Response == null,
+                    AppliedPowerWatts = appliedWatts,
                 };
         }
         if (!res.Ok) return res;
@@ -264,7 +272,10 @@ public sealed class GpuFanSupervisor
         // Видеокарта не всегда допускает запрошенное значение, поэтому показываем то, что вышло на деле.
         return new FanCommandResult(true, watts.HasValue
             ? new LocText("Лимит мощности: {0} Вт ({1}%)", applied, (int)Math.Round(applied * 100.0 / stock))
-            : new LocText("Лимит мощности сброшен ({0} Вт)", applied), applied);
+            : new LocText("Лимит мощности сброшен ({0} Вт)", applied), null)
+        {
+            AppliedPowerWatts = applied,
+        };
     }
 
     // ---------------------------------------------------------------- под _sync

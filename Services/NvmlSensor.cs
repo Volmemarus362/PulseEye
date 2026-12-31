@@ -521,7 +521,10 @@ public sealed class NvmlSensor : IGpuFanDevice
                     var msg = WithPermissionHint(new LocText("nvmlDeviceSetPowerManagementLimit: {0}", Error(api, rc)), rc);
                     return new FanCommandResult(false, msg, null) { ErrorCode = rc };
                 }
-                return new FanCommandResult(true, new LocText("Лимит мощности GPU установлен: {0} Вт", (int)Math.Round(clampedW)), (int)Math.Round(clampedW));
+                return new FanCommandResult(true, new LocText("Лимит мощности GPU установлен: {0} Вт", (int)Math.Round(clampedW)), null)
+                {
+                    AppliedPowerWatts = (int)Math.Round(clampedW),
+                };
             }
             catch (Exception ex)
             {

@@ -518,6 +518,8 @@ public sealed class ControlCenterWindow : Window
 
     private FrameworkElement BuildEmbeddedSettings()
     {
+        // Прежний экземпляр (например, после смены языка) снимаем: его таймер и подписки больше не нужны.
+        try { SettingsView?.StopEmbeddedTimers(); SettingsView?.Close(); } catch { }
         SettingsView = new SettingsWindow(_settings, _apply, _requestHelper, _monitor.Hardware.Disks);
         var content = SettingsView.TakeEmbeddedContent();
         SettingsView.EmbeddedCloseRequested += Close;

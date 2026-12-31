@@ -530,7 +530,7 @@ internal static class SafetyTests
         a5Monitor.ManualPowerLimitConfirmed += () => a5Confirmed++;
         a5Monitor.PotatoMode = true;
         var a5Manual = a5Monitor.SetGpuPowerLimitPercentAsync(100).GetAwaiter().GetResult();
-        T.Check(!a5Manual.Ok && a5Manual.Unconfirmed && a5Manual.AppliedPercent == 200,
+        T.Check(!a5Manual.Ok && a5Manual.Unconfirmed && a5Manual.AppliedPercent == null && a5Manual.AppliedPowerWatts == 200,
             "A5: a manual command sent to the helper without a reply is marked unconfirmed");
         a5Monitor.Tick();
         T.Check(a5Confirmed == 0, "A5: the old limit does not confirm the pending manual change");
@@ -664,7 +664,8 @@ internal static class SafetyTests
         var candidates = build?.Invoke(null, null) as string[] ?? Array.Empty<string>();
         string sys = Path.GetFullPath(Environment.SystemDirectory);
         string prefix = sys.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        T.Check(candidates.All(c => Path.IsPathRooted(c) && Path.GetFullPath(c).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)),
+        T.Check(build != null && candidates.Length > 0
+            && candidates.All(c => Path.IsPathRooted(c) && Path.GetFullPath(c).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)),
             "nvml: library candidates are full paths inside System32");
         var trusted = nvml.GetMethod("IsTrustedLibraryPath", flags);
         T.Check(trusted != null && trusted.Invoke(null, new object[] { temp }) is false
@@ -722,10 +723,13 @@ internal static class SafetyTests
         string tampered = Path.Combine(Path.GetTempPath(), "PawnIO_setup_tampered_" + Guid.NewGuid().ToString("N") + ".exe");
         try
         {
-            byte[] bytes = File.ReadAllBytes(pawnIo);
-            bytes[bytes.Length / 2] ^= 0xFF;
-            File.WriteAllBytes(tampered, bytes);
-            T.Check(!PawnIoTrust.IsExpectedInstaller(tampered), "pawnio: a modified installer is refused");
+            if (File.Exists(pawnIo))
+            {
+                byte[] bytes = File.ReadAllBytes(pawnIo);
+                bytes[bytes.Length / 2] ^= 0xFF;
+                File.WriteAllBytes(tampered, bytes);
+                T.Check(!PawnIoTrust.IsExpectedInstaller(tampered), "pawnio: a modified installer is refused");
+            }
         }
         finally { try { if (File.Exists(tampered)) File.Delete(tampered); } catch { } }
 

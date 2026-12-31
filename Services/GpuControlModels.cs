@@ -70,4 +70,7 @@ public sealed record FanCommandResult(bool Ok, LocText Message, int? AppliedPerc
 
     /// <summary>A5: команда отправлена помощнику, но подтверждения нет — итог станет известен по следующему чтению.</summary>
     public bool Unconfirmed { get; init; }
+
+    /// <summary>Фактически выставленный лимит мощности GPU в ваттах (только для команд лимита мощности).</summary>
+    public int? AppliedPowerWatts { get; init; }
 }

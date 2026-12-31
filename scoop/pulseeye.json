@@ -1,15 +1,15 @@
 {
-    "version": "4.0.6",
+    "version": "4.0.7",
     "description": "Local injection-free system monitor, game overlay, Web SensorPanel, HID battery tracker, and fan controller for Windows.",
     "homepage": "https://github.com/Volmemarus362/PulseEye",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.6/PulseEye-4.0.6-win-x64.zip",
+            "url": "https://github.com/Volmemarus362/PulseEye/releases/download/v4.0.7/PulseEye-4.0.7-win-x64.zip",
             "hash": "4460dce40b7934898127419aff7ca7ed0aafaf4760281c6e8c212f0fb4ce6946"
         }
     },
-    "extract_dir": "PulseEye-4.0.6-win-x64",
+    "extract_dir": "PulseEye-4.0.7-win-x64",
     "shortcuts": [
         [
             "PulseEye.exe",

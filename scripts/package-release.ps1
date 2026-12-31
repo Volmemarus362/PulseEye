@@ -69,14 +69,28 @@ Copy-Item -Path (Join-Path $publish '*') -Destination $dump -Recurse -Force
 $archive = Join-Path $dist "$folderName.zip"
 if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-# Windows PowerShell 5.1 ZipFile writes backslash separators, which Explorer may show as empty.
+Add-Type -AssemblyName System.IO.Compression
 # tar.exe builds a portable ZIP with forward slashes and one top-level release folder.
+# The fallback must do the same: ZipFile.CreateFromDirectory on Windows PowerShell 5.1 writes backslashes.
 $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
 if (Test-Path -LiteralPath $tar -PathType Leaf) {
     & $tar -a -cf $archive -C $stagingRoot $folderName
     if ($LASTEXITCODE -ne 0) { throw "tar archive failed with exit code $LASTEXITCODE" }
 } else {
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($stagingRoot, $archive, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    $zip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $rootPath = (Resolve-Path -LiteralPath $stagingRoot).Path.TrimEnd('\') + '\'
+        foreach ($file in Get-ChildItem -LiteralPath $stagingRoot -Recurse -File) {
+            $relative = $file.FullName.Substring($rootPath.Length).Replace('\', '/')
+            $entry = $zip.CreateEntry($relative, [System.IO.Compression.CompressionLevel]::Optimal)
+            $entry.LastWriteTime = $file.LastWriteTime
+            $input = [System.IO.File]::OpenRead($file.FullName)
+            try {
+                $output = $entry.Open()
+                try { $input.CopyTo($output) } finally { $output.Dispose() }
+            } finally { $input.Dispose() }
+        }
+    } finally { $zip.Dispose() }
 }
 $checkZip = [System.IO.Compression.ZipFile]::OpenRead($archive)
 try {

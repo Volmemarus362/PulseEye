@@ -176,9 +176,9 @@ internal static class LocalizationCoverage
 
     private static IEnumerable<Found> ScanXaml(string root)
     {
-        foreach (string file in Directory.EnumerateFiles(root, "*.xaml"))
+        foreach (string file in Directory.EnumerateFiles(root, "*.xaml", SearchOption.AllDirectories))
         {
-            string rel = Path.GetFileName(file);
+            string rel = Path.GetRelativePath(root, file);
             foreach (var el in XDocument.Load(file, LoadOptions.SetLineInfo).Descendants())
             {
                 int line = ((System.Xml.IXmlLineInfo)el).LineNumber;

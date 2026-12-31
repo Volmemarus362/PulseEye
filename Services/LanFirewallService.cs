@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Text.Json;
 
 namespace PulseEye.Services;
 
@@ -40,25 +42,85 @@ public static class LanFirewallService
     {
         try
         {
-            var psi = new ProcessStartInfo(NetshPath)
+            string exe = Environment.ProcessPath ?? "";
+            if (exe.Length == 0) return false;
+            // netsh печатает названия профилей и «localsubnet» на языке системы, поэтому разбирать его
+            // вывод нельзя. NetSecurity возвращает те же свойства объекта независимо от локали.
+            string script =
+                "$ErrorActionPreference='SilentlyContinue';" +
+                "$n='" + RuleName(port).Replace("'", "''") + "';" +
+                "$out=@(Get-NetFirewallRule -DisplayName $n | ForEach-Object {" +
+                "$a=$_ | Get-NetFirewallApplicationFilter;$p=$_ | Get-NetFirewallPortFilter;$f=$_ | Get-NetFirewallAddressFilter;" +
+                "[pscustomobject]@{Enabled=[string]$_.Enabled;Direction=[string]$_.Direction;Action=[string]$_.Action;" +
+                "Profile=[string]$_.Profile;Program=[string]$a.Program;LocalPort=[string]$p.LocalPort;" +
+                "RemoteAddress=@($f.RemoteAddress | ForEach-Object { [string]$_ })}});" +
+                "if($out.Count -eq 0){'NONE'}else{$out | ConvertTo-Json -Compress -Depth 3}";
+            var psi = new ProcessStartInfo(PowerShellPath)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             };
-            foreach (string a in new[] { "advfirewall", "firewall", "show", "rule", "name=" + RuleName(port), "verbose" }) psi.ArgumentList.Add(a);
+            foreach (string a in new[] { "-NoProfile", "-NonInteractive", "-Command", script }) psi.ArgumentList.Add(a);
             using var p = Process.Start(psi);
             if (p == null) return false;
             string output = p.StandardOutput.ReadToEnd();
-            if (!p.WaitForExit(3000)) { try { p.Kill(); } catch { } return false; }
+            if (!p.WaitForExit(8000)) { try { p.Kill(); } catch { } return false; }
             if (p.ExitCode != 0) return false;
-            string? exe = Environment.ProcessPath;
-            // Do not trust a rule merely by its display name. A legacy broad rule or a rule
-            // for another program must not be silently accepted.
-            if (string.IsNullOrWhiteSpace(exe) || output.IndexOf(exe, StringComparison.OrdinalIgnoreCase) < 0) return false;
-            if (!output.Contains("localsubnet", StringComparison.OrdinalIgnoreCase)) return false;
-            if (output.Contains("Public", StringComparison.OrdinalIgnoreCase)) return false;
-            return output.Contains($"Private", StringComparison.OrdinalIgnoreCase);
+            output = output.Trim();
+            if (output.Length == 0 || output == "NONE") return false;
+            using var doc = JsonDocument.Parse(output);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in doc.RootElement.EnumerateArray())
+                    if (RuleMatches(el, exe, port)) return true;
+                return false;
+            }
+            return doc.RootElement.ValueKind == JsonValueKind.Object && RuleMatches(doc.RootElement, exe, port);
         }
         catch { return false; }
+    }
+
+    private static string PowerShellPath
+    {
+        get
+        {
+            string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            return Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe");
+        }
+    }
+
+    private static string Text(JsonElement rule, string name)
+    {
+        if (!rule.TryGetProperty(name, out var v)) return "";
+        if (v.ValueKind == JsonValueKind.String) return v.GetString() ?? "";
+        if (v.ValueKind == JsonValueKind.True) return "True";
+        if (v.ValueKind == JsonValueKind.False) return "False";
+        return v.ToString();
+    }
+
+    private static bool RuleMatches(JsonElement rule, string exe, int port)
+    {
+        // Не доверять правилу только по имени: широкая старая правило или правило для другой программы не подходят.
+        if (!string.Equals(Text(rule, "Enabled"), "True", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.Equals(Text(rule, "Direction"), "Inbound", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.Equals(Text(rule, "Action"), "Allow", StringComparison.OrdinalIgnoreCase)) return false;
+        string profile = Text(rule, "Profile");
+        if (profile.IndexOf("Public", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+        if (profile.IndexOf("Private", StringComparison.OrdinalIgnoreCase) < 0 &&
+            profile.IndexOf("Domain", StringComparison.OrdinalIgnoreCase) < 0) return false;
+        if (!string.Equals(Text(rule, "Program"), exe, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.Equals(Text(rule, "LocalPort"), port.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)) return false;
+        if (!rule.TryGetProperty("RemoteAddress", out var remote)) return false;
+        if (remote.ValueKind == JsonValueKind.Array)
+        {
+            bool any = false;
+            foreach (var address in remote.EnumerateArray())
+            {
+                any = true;
+                if (!string.Equals(address.GetString() ?? "", "LocalSubnet", StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            return any;
+        }
+        return string.Equals(remote.GetString() ?? "", "LocalSubnet", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Создаёт правило (при необходимости показывает UAC). true — правило есть; false — пользователь не разрешил или ошибка.</summary>

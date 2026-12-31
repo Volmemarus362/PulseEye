@@ -89,7 +89,21 @@ public sealed class HelperClient : IDisposable
         CancellationTokenSource cts;
         lock (_gate)
         {
-            if (_disposed || _busy || _connected || _process != null) return Task.CompletedTask;
+            if (_disposed || _busy) return Task.CompletedTask;
+            if (IsConnected) return Task.CompletedTask;
+            if (_connected || _process != null)
+            {
+                // Зависшее соединение (нет данных дольше 4 с) или так и не подключившийся процесс:
+                // рвём старую сессию и запускаем помощника заново, иначе StartAsync был бы пустышкой.
+                try { _cts?.Cancel(); } catch { }
+                try { _pipe?.Dispose(); } catch { }
+                _pipe = null;
+                _connected = false;
+                if (_process != null) _ = RetireAsync(_process);
+                _process = null;
+                try { _cts?.Dispose(); } catch { }
+                _cts = null;
+            }
             _error = LocText.Empty;
             _busy = true;
             _payload = null;

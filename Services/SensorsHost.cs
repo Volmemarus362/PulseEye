@@ -91,7 +91,9 @@ public static class SensorsHost
             // Сессионный секрет: его получает только клиент, прошедший проверку владельцем канала датчиков.
             // Каналы команд вентиляторов и лимита мощности принимают команды только с этим секретом.
             string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-            writer.Send(new SensorPayload { Handshake = true, Auth = secret });
+            // Приветствие уходит напрямую, мимо очереди: иначе оно склеится с первым показанием
+            // (PayloadQueue.Merge оставляет поля более нового кадра) и секрет потеряется.
+            writer.SendImmediate(new SensorPayload { Handshake = true, Auth = secret });
             EnsurePawnIo(installPawnIo);
             using var hardware = new HardwareSensors();
             using var fps = new FpsTracker();
@@ -297,6 +299,7 @@ public static class SensorsHost
 internal sealed class PayloadWriter
 {
     private readonly StreamWriter _writer;
+    private readonly object _writeGate = new();
     private readonly PayloadQueue _queue = new();
     private readonly AutoResetEvent _hasData = new(false);
     private readonly ManualResetEvent _closed = new(false);
@@ -313,6 +316,16 @@ internal sealed class PayloadWriter
         _hasData.Set();
     }
 
+    /// <summary>Отправить вне очереди и дождаться записи в канал: служебные кадры не должны склеиваться с показаниями.</summary>
+    public void SendImmediate(SensorPayload payload)
+    {
+        lock (_writeGate)
+        {
+            _writer.WriteLine(JsonSerializer.Serialize(payload));
+            _writer.Flush();
+        }
+    }
+
     /// <summary>true — приложение закрыло канал, отправлять больше некому.</summary>
     public bool WaitClosed(int milliseconds) => _closed.WaitOne(milliseconds);
 
@@ -325,8 +338,11 @@ internal sealed class PayloadWriter
                 _hasData.WaitOne();
                 while (_queue.Take() is { } payload)
                 {
-                    _writer.WriteLine(JsonSerializer.Serialize(payload));
-                    _writer.Flush();
+                    lock (_writeGate)
+                    {
+                        _writer.WriteLine(JsonSerializer.Serialize(payload));
+                        _writer.Flush();
+                    }
                 }
             }
         }

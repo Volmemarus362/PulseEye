@@ -46,6 +46,8 @@ public sealed class FanControlService : IDisposable
     private FanDeviceInfo[] _devices = Array.Empty<FanDeviceInfo>();
     private FanStateSnapshot _snapshot;
     private FanMode _mode = FanMode.Auto;
+    /// <summary>Номер смены режима: пресет, применённый по опросу, сверяет его до и после отправки команды.</summary>
+    private int _modeGeneration;
     private bool _connected;
     private double? _cpuC;
     private double? _gpuC;
@@ -166,6 +168,19 @@ public sealed class FanControlService : IDisposable
             {
                 try { _client.Disconnect(); } catch { }
                 var msg = new LocText("Помощник не ответил на приветствие: {0}", LocText.From(ex));
+                lock (_sync)
+                {
+                    _connected = false;
+                    _statusText = msg;
+                    _error = msg;
+                }
+                return new FanOperationResult(false, msg, Publish());
+            }
+
+            if (!hello.Ok)
+            {
+                try { _client.Disconnect(); } catch { }
+                var msg = hello.Error.IsEmpty ? new LocText("Помощник отклонил приветствие.") : hello.Error;
                 lock (_sync)
                 {
                     _connected = false;
@@ -396,7 +411,12 @@ public sealed class FanControlService : IDisposable
         }
 
         FanMode mode;
-        lock (_sync) mode = _mode;
+        int generation;
+        lock (_sync)
+        {
+            mode = _mode;
+            generation = _modeGeneration;
+        }
         if (!mode.TryGetPreset(out var preset)) return;
 
         double? temp = CurrentTemp(resp);
@@ -413,8 +433,12 @@ public sealed class FanControlService : IDisposable
         }
 
         bool due;
-        lock (_sync) due = DateTime.UtcNow - _lastPresetApplyUtc >= _options.MinPresetApplyInterval;
-        if (due) await ApplyPresetTargetsIfNeededAsync(preset, temp.Value, ct).ConfigureAwait(false);
+        lock (_sync)
+        {
+            // Пока ждали ответ, режим мог смениться — тогда этот опрос уже не должен применять пресет.
+            due = generation == _modeGeneration && DateTime.UtcNow - _lastPresetApplyUtc >= _options.MinPresetApplyInterval;
+        }
+        if (due) await ApplyPresetTargetsIfNeededAsync(preset, temp.Value, generation, ct).ConfigureAwait(false);
     }
 
     // ---------------------------------------------------------------- внутренняя реализация
@@ -474,6 +498,7 @@ public sealed class FanControlService : IDisposable
             if (resp.Ok && !resp.Overheat)
             {
                 _mode = preset.ToMode();
+                _modeGeneration++;
                 _manual.Clear();
                 _presetApplied.Clear();
                 foreach (var kv in expected) _presetApplied[kv.Key] = kv.Value;
@@ -498,6 +523,7 @@ public sealed class FanControlService : IDisposable
     private void ResetToAutoLocked()
     {
         _mode = FanMode.Auto;
+        _modeGeneration++;
         _presetApplied.Clear();
         _manual.Clear();
     }
@@ -550,7 +576,7 @@ public sealed class FanControlService : IDisposable
 
         lock (_sync)
         {
-            if (resp.Ok && !resp.Overheat) { _mode = FanMode.Manual; _presetApplied.Clear(); }
+            if (resp.Ok && !resp.Overheat) { _mode = FanMode.Manual; _modeGeneration++; _presetApplied.Clear(); }
             else ResetToAutoLocked();
             if (!resp.Ok) _error = resp.Error;
         }
@@ -601,7 +627,7 @@ public sealed class FanControlService : IDisposable
         return new FanOperationResult(true, msg, snap);
     }
 
-    private async Task ApplyPresetTargetsIfNeededAsync(FanPreset preset, double tempC, CancellationToken ct)
+    private async Task ApplyPresetTargetsIfNeededAsync(FanPreset preset, double tempC, int generation, CancellationToken ct)
     {
         FanCurve curve = ResolveCurve(preset);
         double raw = curve.Evaluate(tempC);
@@ -611,6 +637,7 @@ public sealed class FanControlService : IDisposable
         Dictionary<string, double> applied;
         lock (_sync)
         {
+            if (generation != _modeGeneration) return;
             devices = _devices;
             applied = new Dictionary<string, double>(_presetApplied, StringComparer.Ordinal);
         }
@@ -634,6 +661,10 @@ public sealed class FanControlService : IDisposable
             return;
         }
 
+        lock (_sync)
+        {
+            if (generation != _modeGeneration) return;
+        }
         var resp = await TrySendAsync(new FanCommandRequest
         {
             Cmd = "apply",
@@ -642,6 +673,22 @@ public sealed class FanControlService : IDisposable
             Protocol = FanProtocol.Version,
         }, ct).ConfigureAwait(false);
         if (resp == null) return;
+
+        // Гонка с SetModeAsync: режим сменили, пока команда была в пути. Если он уже не пресетный —
+        // возвращаем каналы в актуальный режим, иначе следующий опрос применит новую цель.
+        bool stale;
+        FanMode current;
+        lock (_sync)
+        {
+            stale = generation != _modeGeneration;
+            current = _mode;
+        }
+        if (stale)
+        {
+            if (current == FanMode.Auto) await SetAllAutoCoreAsync(null, ct).ConfigureAwait(false);
+            else if (current == FanMode.Manual) await ApplyManualProfileAsync(ct).ConfigureAwait(false);
+            return;
+        }
 
         bool ok;
         lock (_sync)
@@ -681,6 +728,12 @@ public sealed class FanControlService : IDisposable
                 ClientVersion = _options.ClientVersion,
                 Protocol = FanProtocol.Version,
             }, _options.RequestTimeout, ct).ConfigureAwait(false);
+            if (!hello.Ok)
+            {
+                try { _client.Disconnect(); } catch { }
+                lock (_sync) _error = hello.Error.IsEmpty ? new LocText("Помощник отклонил приветствие.") : hello.Error;
+                return false;
+            }
             bool wasPreset;
             lock (_sync)
             {
@@ -689,7 +742,7 @@ public sealed class FanControlService : IDisposable
             }
             if (wasPreset) RaiseSafetyTripped(FanSafety.Reconnect);
             ApplyResponse(hello);
-            return hello.Ok;
+            return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)

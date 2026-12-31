@@ -587,9 +587,13 @@ public sealed class FpsTracker : IDisposable
     private static string CleanAppName(string app)
     {
         if (string.IsNullOrWhiteSpace(app)) return "Активное приложение";
-        if (app.All(char.IsDigit)) return "Активное приложение";
+        string trimmed = app.Trim();
+        // PresentMon иногда отдаёт «Game.exe: 1234» — отбрасываем PID, как GameSessionDetector.ExeName.
+        int colon = trimmed.LastIndexOf(':');
+        if (colon > 0 && int.TryParse(trimmed[(colon + 1)..].Trim(), out _)) trimmed = trimmed[..colon].Trim();
+        if (trimmed.All(char.IsDigit)) return "Активное приложение";
         // Только «.exe»: у «Microsoft.Photos» после точки — часть имени.
-        string name = Path.GetFileName(app.Trim());
+        string name = Path.GetFileName(trimmed);
         if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
         return string.IsNullOrWhiteSpace(name) ? "Активное приложение" : name;
     }

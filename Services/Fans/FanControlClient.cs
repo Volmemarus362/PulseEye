@@ -109,11 +109,21 @@ public sealed class FanControlClient : IDisposable
                     DisconnectCore();
                     throw new LocException("Пустой ответ помощника в канале управления вентиляторами.");
                 }
+                // Канал строго последовательный: ответ на чужую/прошлую команду означает рассинхрон,
+                // его нельзя отдавать вызывающему как результат текущего запроса.
+                if (!string.Equals(response.Cmd, request.Cmd, StringComparison.OrdinalIgnoreCase))
+                {
+                    DisconnectCore();
+                    throw new LocException("Ответ помощника не соответствует команде вентиляторов.");
+                }
                 return response;
             }
-            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException ex)
             {
+                // Отмена вызывающей стороной тоже рвёт канал: иначе ответ на эту команду останется в трубе
+                // и будет прочитан следующим запросом.
                 DisconnectCore();
+                if (ct.IsCancellationRequested) throw;
                 throw new LocException("Помощник не ответил на команду вентиляторов вовремя.", ex);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ObjectDisposedException or JsonException or NotSupportedException)
