@@ -8,8 +8,6 @@
 
 > **反作弊提示：** PulseEye 不向游戏注入 DLL。FPS 与帧时间来自 Windows ETW 事件（通过 Intel PresentMon 2.x），传感器通过已签名的 PawnIO 驱动读取，而不是 WinRing0。这可以降低冲突风险，但不能保证兼容：每个反作弊系统会自行决定屏蔽哪些驱动。随附 PawnIO 2.2.0；如果系统中已安装更旧的版本，PulseEye 不会自动升级，请手动更新。
 
-![PulseEye — 横向 Horizon 视图，显示 HID 鼠标电量](docs/screenshots/widget-horizon.png)
-
 各版本的详细变更见 [CHANGELOG.en.md](CHANGELOG.en.md)，当前版本的发布说明见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
 
 ## 功能
@@ -48,45 +46,6 @@
 - **快速与完整设置。** 指标顺序与可见性、语言、格式与设计、主题、缩放、透明度、快捷键、托盘、刷新率和通知阈值。
 
 > 处理器、主板和 SSD 温度、GPU Hot Spot 与 FPS 需要正在运行的传感器助手（UAC）。没有助手时，概览会显示「不可用」或「需要助手」，其余功能照常工作。
-
-## 截图
-
-截图中的所有数据均为演示数据：硬件、磁盘、进程、外设与游戏会话均为虚构，并非从用户电脑采集。
-
-![PulseEye 控制中心 — 系统概览](docs/screenshots/overview.png)
-
-![游戏会话 — 卡顿分析与会话 A/B 对比](docs/screenshots/sessions.png)
-
-![PulseEye 控制中心 —— 标签页切换](docs/screenshots/control-center-tabs.gif)
-
-![PulseEye 小部件实时视图](docs/screenshots/widget-live.gif)
-
-截图中的界面为俄语；PulseEye 支持 10 种界面语言。
-
-| 图表与历史 | 风扇 |
-|---|---|
-| ![图表](docs/screenshots/charts.png) | ![风扇](docs/screenshots/fans.png) |
-
-| HID 电量 | 快速设置 |
-|---|---|
-| ![电量](docs/screenshots/batteries.png) | ![快速设置](docs/screenshots/quick-settings.png) |
-
-| 进程 | Web / 配置 |
-|---|---|
-| ![进程](docs/screenshots/processes.png) | ![Web / 配置](docs/screenshots/web-profiles.png) |
-
-带时钟的紧凑条：宽版 660×60，最小 400×40（不显示电量时最小 320×40）—— 品牌名最先隐藏，指标与时间保留：
-
-![紧凑条 660×60](docs/screenshots/compact-wide.png)
-![紧凑条 400×40](docs/screenshots/compact-narrow.png)
-
-| 横向 Horizon | 纵向 Graphite |
-|---|---|
-| ![Horizon](docs/screenshots/widget-horizontal.png) | ![Graphite](docs/screenshots/widget-vertical.png) |
-
-| 紧凑条 | 设置 |
-|---|---|
-| ![紧凑条](docs/screenshots/widget-compact.png) | ![设置](docs/screenshots/settings.png) |
 
 ## 下载与运行
 
@@ -213,7 +172,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps
 - [RISKS.en.md](RISKS.en.md) —— 风险与限制。
 - [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md) —— 第三方组件与许可证。
 - [CODE_SIGNING.en.md](CODE_SIGNING.en.md) 与 [docs/SIGNING_AND_DISTRIBUTION.en.md](docs/SIGNING_AND_DISTRIBUTION.en.md) —— 代码签名、`winget` 与 `Scoop`。
-- [docs/audits/2026-12-28-audit.md](docs/audits/2026-12-28-audit.md) —— 独立审计与修复状态。
 
 英文文档即上述 `.en.md` 文件；俄文原件位于同一目录。
 

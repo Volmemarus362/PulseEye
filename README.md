@@ -8,8 +8,6 @@
 
 > **Античиты:** PulseEye не внедряет DLL в игры. FPS и фреймтайм читаются из событий Windows (ETW) через Intel PresentMon 2.x, а датчики — через подписанный драйвер PawnIO вместо WinRing0. Это снижает риск конфликтов, но не гарантирует совместимость: каждый античит сам решает, какие драйверы блокировать. В комплекте PawnIO 2.2.0; если в системе уже стоит более старая версия, PulseEye её не обновляет — обновите её вручную.
 
-![PulseEye — горизонтальный вид Horizon с зарядом мыши](docs/screenshots/widget-horizon.png)
-
 История изменений и подробности каждой версии — в [CHANGELOG.md](CHANGELOG.md), заметки текущего релиза — в [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 ## Возможности
@@ -48,43 +46,6 @@
 - **Быстрые и полные настройки.** Порядок и видимость показателей, язык, формат и дизайн, темы, масштаб, прозрачность, горячие клавиши, трей, частота обновления и пороги уведомлений.
 
 > Температуры ЦП, платы и SSD, GPU Hot Spot и FPS требуют работающего помощника датчиков (UAC). Без него обзор показывает «н/д» или «нужен помощник», а остальные функции продолжают работать.
-
-## Скриншоты
-
-Все данные на скриншотах — демонстрационные: оборудование, накопители, процессы, периферия и игровые сессии вымышлены и не снимаются с компьютера пользователя.
-
-![Центр управления PulseEye — обзор](docs/screenshots/overview.png)
-
-![Игровые сессии — разбор фризов и сравнение A/B](docs/screenshots/sessions.png)
-
-![Центр управления PulseEye — переключение вкладок](docs/screenshots/control-center-tabs.gif)
-
-![Виджет PulseEye в реальном времени](docs/screenshots/widget-live.gif)
-
-| Графики истории | Вентиляторы |
-|---|---|
-| ![Графики](docs/screenshots/charts.png) | ![Вентиляторы](docs/screenshots/fans.png) |
-
-| Батареи HID | Быстрые настройки |
-|---|---|
-| ![Батареи](docs/screenshots/batteries.png) | ![Быстрые настройки](docs/screenshots/quick-settings.png) |
-
-| Процессы | Web / профили |
-|---|---|
-| ![Процессы](docs/screenshots/processes.png) | ![Web / профили](docs/screenshots/web-profiles.png) |
-
-Компактная полоска с часами: широкая 660×60 и минимальная 400×40 (без показателя батареи — до 320×40) — название бренда скрывается первым, показатели и время остаются:
-
-![Компактная полоска 660×60](docs/screenshots/compact-wide.png)
-![Компактная полоска 400×40](docs/screenshots/compact-narrow.png)
-
-| Горизонтальный Horizon | Вертикальный Graphite |
-|---|---|
-| ![Horizon](docs/screenshots/widget-horizontal.png) | ![Graphite](docs/screenshots/widget-vertical.png) |
-
-| Компактная полоска | Настройки |
-|---|---|
-| ![Компактная полоска](docs/screenshots/widget-compact.png) | ![Настройки](docs/screenshots/settings.png) |
 
 ## Скачивание и запуск
 
@@ -211,7 +172,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-release.ps
 - [RISKS.md](RISKS.md) — риски и ограничения.
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — сторонние компоненты и лицензии.
 - [CODE_SIGNING.md](CODE_SIGNING.md) и [docs/SIGNING_AND_DISTRIBUTION.md](docs/SIGNING_AND_DISTRIBUTION.md) — цифровая подпись, `winget` и `Scoop`.
-- [docs/audits/2026-12-28-audit.md](docs/audits/2026-12-28-audit.md) — независимый аудит и статус исправлений.
 - [CHANGELOG.en.md](CHANGELOG.en.md), [SECURITY.en.md](SECURITY.en.md), [PRIVACY.en.md](PRIVACY.en.md), [RISKS.en.md](RISKS.en.md), [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md), [CODE_SIGNING.en.md](CODE_SIGNING.en.md), [docs/SIGNING_AND_DISTRIBUTION.en.md](docs/SIGNING_AND_DISTRIBUTION.en.md) — англоязычные версии документов.
 
 ## Contributors

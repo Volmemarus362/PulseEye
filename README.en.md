@@ -8,8 +8,6 @@
 
 > **Anti-cheat note:** PulseEye does not inject DLLs into games. FPS and frame time come from Windows ETW events through Intel PresentMon 2.x, and sensors are read through the signed PawnIO driver instead of WinRing0. This reduces conflict risks but does not guarantee compatibility: every anti-cheat decides for itself which drivers it blocks. PawnIO 2.2.0 is bundled; if your system already has an older version, PulseEye does not update it — update it manually.
 
-![PulseEye — horizontal Horizon view with HID mouse battery](docs/screenshots/widget-horizon.png)
-
 For the history of changes and details of each version see [CHANGELOG.en.md](CHANGELOG.en.md); release notes for the current release are in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 ## Features
@@ -48,45 +46,6 @@ Open the Control Center from Settings, the tray menu, or by launching `PulseEye.
 - **Quick and full settings.** Metric order and visibility, language, format and design, themes, scale, opacity, hotkeys, tray, refresh rate and notification thresholds.
 
 > CPU, motherboard and SSD temperatures, GPU Hot Spot and FPS require the running sensor helper (UAC). Without it the overview shows "n/a" or "helper needed", while everything else keeps working.
-
-## Screenshots
-
-All data in the screenshots is demo data: the hardware, drives, processes, peripherals and game sessions are fictional and are not captured from the user's PC.
-
-![PulseEye Control Center — overview](docs/screenshots/overview.png)
-
-![Game sessions — stutter analysis and A/B comparison](docs/screenshots/sessions.png)
-
-![PulseEye Control Center — switching tabs](docs/screenshots/control-center-tabs.gif)
-
-![Live PulseEye widget](docs/screenshots/widget-live.gif)
-
-Screenshots show the Russian interface; PulseEye has 10 UI languages.
-
-| Charts and history | Fans |
-|---|---|
-| ![Charts](docs/screenshots/charts.png) | ![Fans](docs/screenshots/fans.png) |
-
-| HID batteries | Quick settings |
-|---|---|
-| ![Batteries](docs/screenshots/batteries.png) | ![Quick settings](docs/screenshots/quick-settings.png) |
-
-| Processes | Web / profiles |
-|---|---|
-| ![Processes](docs/screenshots/processes.png) | ![Web / profiles](docs/screenshots/web-profiles.png) |
-
-Compact strip with the clock: wide 660×60 and the minimum 400×40 (down to 320×40 without the battery indicator) — the brand name is hidden first, while metrics and time remain:
-
-![Compact strip 660×60](docs/screenshots/compact-wide.png)
-![Compact strip 400×40](docs/screenshots/compact-narrow.png)
-
-| Horizontal Horizon | Vertical Graphite |
-|---|---|
-| ![Horizon](docs/screenshots/widget-horizontal.png) | ![Graphite](docs/screenshots/widget-vertical.png) |
-
-| Compact strip | Settings |
-|---|---|
-| ![Compact strip](docs/screenshots/widget-compact.png) | ![Settings](docs/screenshots/settings.png) |
 
 ## Download and run
 
@@ -213,7 +172,6 @@ Third-party components: .NET, [LibreHardwareMonitor](https://github.com/LibreHar
 - [RISKS.en.md](RISKS.en.md) — risks and limitations.
 - [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md) — third-party components and licenses.
 - [CODE_SIGNING.en.md](CODE_SIGNING.en.md) and [docs/SIGNING_AND_DISTRIBUTION.en.md](docs/SIGNING_AND_DISTRIBUTION.en.md) — code signing, `winget` and `Scoop`.
-- [docs/audits/2026-12-28-audit.md](docs/audits/2026-12-28-audit.md) — independent audit and fix status.
 
 The Russian originals of these documents sit next to the English files (for example [CHANGELOG.md](CHANGELOG.md)).
 

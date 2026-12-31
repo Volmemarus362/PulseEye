@@ -47,7 +47,7 @@ Local archives are rebuilt with different timestamps on every run, so their SHA-
 - `Localization.cs` — all interface strings for 10 languages.
 - `tests/FeatureTests/`, `tests/UpdaterTests/` — test runners.
 - `installer/`, `scripts/`, `winget/`, `scoop/` — packaging and distribution manifests.
-- `docs/` — signing/distribution notes and screenshots.
+- `docs/` — signing/distribution notes and the release notes template.
 
 ## Coding guidelines
 
