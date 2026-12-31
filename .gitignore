@@ -20,6 +20,14 @@ artifacts/
 # Local QA profiles, screenshots, archives, backups
 .uitest/
 
+# Local build output placed in the project root next to the sources
+/PulseEye.exe
+/PulseEye.dll
+/PulseEye.deps.json
+/PulseEye.runtimeconfig.json
+/*.dll
+/runtimes/
+
 # Runtime data, logs and shortcuts
 data/
 *.log
