@@ -884,12 +884,13 @@ public sealed class NvmlSensor : IGpuFanDevice
 
     // ------------------------------------------------------------------ динамическая загрузка NVML
 
-    private static string[] BuildLibraryCandidates()
+    private static string[] BuildLibraryCandidates() => BuildLibraryCandidates(Environment.SystemDirectory);
+
+    private static string[] BuildLibraryCandidates(string sys)
     {
         var list = new List<string>(2);
         try
         {
-            string sys = Environment.SystemDirectory;
             if (string.IsNullOrWhiteSpace(sys)) return list.ToArray();
             string direct = Path.Combine(sys, "nvml.dll");
             if (File.Exists(direct)) list.Add(direct);

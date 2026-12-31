@@ -660,13 +660,30 @@ internal static class SafetyTests
         // NVML: кандидаты — только полные пути в System32, голое имя «nvml.dll» больше не принимается.
         var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
         var nvml = typeof(NvmlSensor);
-        var build = nvml.GetMethod("BuildLibraryCandidates", flags);
+        var build = nvml.GetMethod("BuildLibraryCandidates", flags, null, Type.EmptyTypes, null);
         var candidates = build?.Invoke(null, null) as string[] ?? Array.Empty<string>();
         string sys = Path.GetFullPath(Environment.SystemDirectory);
         string prefix = sys.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        T.Check(build != null && candidates.Length > 0
+        T.Check(build != null
             && candidates.All(c => Path.IsPathRooted(c) && Path.GetFullPath(c).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)),
             "nvml: library candidates are full paths inside System32");
+        // На машине без драйвера NVIDIA список кандидатов пуст — это нормально, поэтому саму сборку
+        // проверяем на временной папке, похожей на System32 (CI-раннеры NVIDIA-драйвера не имеют).
+        string fakeSys = Path.Combine(Path.GetTempPath(), "pulseeye-nvml-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string fakeRepo = Path.Combine(fakeSys, "DriverStore", "FileRepository", "nvtest.inf_amd64");
+            Directory.CreateDirectory(fakeRepo);
+            File.WriteAllBytes(Path.Combine(fakeSys, "nvml.dll"), new byte[1]);
+            File.WriteAllBytes(Path.Combine(fakeRepo, "nvml.dll"), new byte[1]);
+            string fakePrefix = Path.GetFullPath(fakeSys).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var buildFor = nvml.GetMethod("BuildLibraryCandidates", flags, null, new[] { typeof(string) }, null);
+            var synthetic = buildFor?.Invoke(null, new object[] { fakeSys }) as string[] ?? Array.Empty<string>();
+            T.Check(buildFor != null && synthetic.Length == 2
+                && synthetic.All(c => Path.IsPathRooted(c) && Path.GetFullPath(c).StartsWith(fakePrefix, StringComparison.OrdinalIgnoreCase)),
+                "nvml: library candidates are built from a System32-like folder");
+        }
+        finally { try { Directory.Delete(fakeSys, true); } catch { } }
         var trusted = nvml.GetMethod("IsTrustedLibraryPath", flags);
         T.Check(trusted != null && trusted.Invoke(null, new object[] { temp }) is false
             && trusted.Invoke(null, new object[] { "nvml.dll" }) is false,

@@ -21,7 +21,7 @@ PulseEye 4.0.7 — крупное обновление оформления и �
 
 ## Проверка
 
-- Функциональные тесты: **975 пройдено, 0 провалено**.
+- Функциональные тесты: **976 пройдено, 0 провалено**.
 - UpdaterTests в офлайн-режиме (версия 4.0.7) — пройдены.
 - Release-сборка без ошибок и предупреждений, установщик Inno Setup собран.
 - Релизный workflow на теге `v4.0.7`: сборка, тесты, упаковка и публикация release-артефактов.
@@ -49,7 +49,7 @@ PulseEye 4.0.7 is a major visual and reliability update: the control center and 
 
 ## Verification
 
-- Functional tests: **975 passed, 0 failed**.
+- Functional tests: **976 passed, 0 failed**.
 - UpdaterTests in offline mode (version 4.0.7) — passed.
 - Release build with no errors or warnings, Inno Setup installer built.
 - Release workflow on tag `v4.0.7`: build, tests, packaging and publishing the release assets.
