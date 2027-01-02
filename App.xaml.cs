@@ -69,6 +69,30 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.Length == 1 && e.Args[0] is AutoStartSwitch.EnableArgument or AutoStartSwitch.DisableArgument)
+        {
+            // Служебная команда установщика. Запись Windows и профиль меняются одной операцией:
+            // при отказе сохранения профиля автозапуск возвращается к прежнему состоянию, а
+            // установщик, увидев ненулевой код возврата, сообщает пользователю об отказе.
+            // Профиль создаётся здесь же, поэтому первый интерактивный запуск увидит firstRun=false
+            // и возьмёт сохранённый здесь выбор, не переспрашивая систему заново.
+            bool enabled = e.Args[0] == AutoStartSwitch.EnableArgument;
+            bool newUser = !_store.HasAnySavedSettings;
+            var profile = _store.Load();
+            if (newUser) profile.Language = Loc.FromSystem();
+            if (_store.SaveBlocked)
+            {
+                AutoStartService.Log("installer: settings were not read at startup; autostart is unchanged");
+                Shutdown(1);
+                return;
+            }
+            var outcome = AutoStartSwitch.Apply(enabled, AutoStartService.IsEnabled, AutoStartService.SetEnabled,
+                value => profile.AutoStart = value,
+                () => _store.Save(profile), () => _store.LastError ?? "",
+                message => AutoStartService.Log("installer: " + message));
+            Shutdown(outcome.ExitCode);
+            return;
+        }
         if (e.Args.Any(a => string.Equals(a, HelperProtocol.HelperArgument, StringComparison.OrdinalIgnoreCase)))
         {
             // Повышенный помощник датчиков: без окна, без трея, только сбор телеметрии в канал.
@@ -126,6 +150,20 @@ public partial class App : Application
         // закрепляем его в основном: иначе сохранения уйдут в запасной файл, а после
         // перезагрузки старый файл в основном каталоге мог бы снова «перебить» свежий.
         _store.TryUsePrimary(_settings);
+        if (_store.ReportConflict is { } conflict)
+        {
+            Loc.SetLanguage(_settings.Language);
+            var answer = MessageBox.Show(Loc.T("Открыть отчёты из основной папки? «Нет» — из резервной.") + "\n\n" + conflict,
+                Loc.T("Конфликт отчётов"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            _store.SelectReports(answer == MessageBoxResult.Yes);
+            if (_store.ReportConflict != null)
+            {
+                // Выбор не применён: без резервной копии нельзя гарантировать сохранность прежних
+                // историй. Показываем причину; оригиналы не тронуты, можно повторить после запуска.
+                MessageBox.Show(Loc.Format("Не удалось сохранить резервную копию отчётов: {0}", _store.LastError ?? ""),
+                    Loc.T("Конфликт отчётов"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
         // Переезд с прежнего имени приложения (SysPulse): переносим историю сессий и файлы
         // восстановления питания/лимита ГП в действующий каталог PulseEye. Старые файлы остаются.
         _store.MigrateLegacyFiles();
@@ -215,7 +253,7 @@ public partial class App : Application
         _tray.ExitRequested += ExitApplication;
 
         _tray.Install(_settings, firstRun);
-        _main.Show();
+        if (!_settings.WidgetDisabled) _main.Show();
         SyncTaskbarStrip();
         if (!_store.LoadProblem.IsEmpty) _tray.ShowBalloon(Loc.T("Настройки PulseEye"), _store.LoadProblem, warning: true);
         if (e.Args.Any(a => string.Equals(a, UpdateService.UpdateFailedArgument, StringComparison.OrdinalIgnoreCase)))
@@ -311,7 +349,7 @@ public partial class App : Application
     {
         if (_recorder != null) return;
         _journal ??= new HistoryJournal(TimeSpan.FromMinutes(Math.Clamp(_settings.HistoryMinutes, 1, 720)), TimeSpan.FromSeconds(1));
-        _sessions ??= new SessionAnalyzer(20, TimeSpan.FromSeconds(15), _store.DirectoryPath, Math.Max(0.25, _settings.PollIntervalMs / 1000.0));
+        _sessions ??= new SessionAnalyzer(20, TimeSpan.FromSeconds(15), _store.SelectedReportDirectory ?? _store.DirectoryPath, Math.Max(0.25, _settings.PollIntervalMs / 1000.0));
         _sessions.SetIgnoredApps(_settings.IgnoredSessionApps);
         _recorder = new SnapshotRecorder(_journal, _sessions);
     }
@@ -466,7 +504,10 @@ public partial class App : Application
         if (!string.IsNullOrWhiteSpace(act.SetFanMode))
             _ = _monitor?.SetGpuFanPolicyAsync(GpuFanPolicy.From(_settings, act.SetFanMode), waitForHelper: true);
         if (act.SetGpuPowerLimitPercent.HasValue || act.RestoreStockPowerLimit)
-            _ = _monitor?.SetGpuPowerLimitPercentAsync(act.SetGpuPowerLimitPercent, waitForHelper: true);
+        {
+            var powerTask = _monitor?.ApplyProfilePowerAsync(act, waitForHelper: true);
+            if (powerTask != null) _ = ReportPowerResultAsync(powerTask, act);
+        }
         if (!uiChanged) return;
         // Прежнее место возвращается и при переходе из одной игры сразу в другую, если её профилю полоска не нужна.
         bool compactHeld = _profiles != null && _profiles.TryGetPreGameUiState(out bool? held, out _) && held.HasValue;
@@ -483,8 +524,40 @@ public partial class App : Application
         SaveSoon();
     }
 
+    private string? _lastPowerWarningKey;
+
+    /// <summary>
+    /// Результат фоновой команды лимита мощности из профиля игры: отказ и неподтверждённый возврат показываем
+    /// пользователю; одинаковые ошибки ограниченных повторов подряд не показываем повторно.
+    /// </summary>
+    private async Task ReportPowerResultAsync(Task<FanCommandResult> task, ProfileAction act)
+    {
+        FanCommandResult result;
+        try { result = await task.ConfigureAwait(false); }
+        catch (Exception ex) { result = new FanCommandResult(false, LocText.From(ex), null); }
+        if (result.Ok)
+        {
+            if (act.Returning) _lastPowerWarningKey = null;
+            return;
+        }
+        string message = result.Message.IsEmpty
+            ? Loc.T(act.Returning ? "Видеокарта не подтвердила возврат лимита мощности." : "Видеокарта не подтвердила новое значение лимита мощности.")
+            : result.Message.ToString();
+        string key = (act.Returning ? "return|" : "apply|") + (act.Origin?.Milliwatts ?? act.SetGpuPowerLimitPercent ?? 0) + "|" + message;
+        if (key == _lastPowerWarningKey) return;
+        _lastPowerWarningKey = key;
+        string title = Loc.T(act.Returning ? "Лимит мощности GPU не возвращён" : "Лимит мощности GPU не изменён");
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_exiting) return;
+            _tray?.ShowBalloon(title, message, warning: true);
+        }));
+    }
+
     private void ToggleTaskbarStrip()
     {
+        // Пока виджет отключён, мини-полоска — единственный видимый элемент PulseEye.
+        if (_settings.WidgetDisabled && _settings.TaskbarStripEnabled) return;
         _settings.TaskbarStripEnabled = !_settings.TaskbarStripEnabled;
         ApplySettings();
     }
@@ -551,6 +624,7 @@ public partial class App : Application
         NoticeManualUiChange();
         SaveSoon();
         _tray?.UpdateState(_settings);
+        _main?.SyncWidgetVisibility();
         _main?.RefreshFromSettings();
         if (_monitor != null)
         {
@@ -664,10 +738,25 @@ public partial class App : Application
     private void ToggleAutoStart()
     {
         bool wanted = !_settings.AutoStart;
-        bool applied = AutoStartService.SetEnabled(wanted, out LocText error);
-        _settings.AutoStart = AutoStartService.IsEnabled();
-        if (!applied)
-            _tray?.ShowBalloon(Loc.T("Автозапуск не изменён"), error, warning: true);
+        var snapshot = BuildSettingsSnapshot();
+        snapshot.AutoStart = wanted;
+        // Запись Windows и профиль меняются одной операцией: если профиль сохранить не удалось
+        // (каталог недоступен, файл занят), автозапуск возвращается к прежнему состоянию, а
+        // пользователь видит причину. Иначе следующий запуск молча отменил бы его выбор.
+        var outcome = AutoStartSwitch.Apply(wanted, AutoStartService.IsEnabled, AutoStartService.SetEnabled,
+            value => { _settings.AutoStart = value; snapshot.AutoStart = value; },
+            () =>
+            {
+                _saveTimer?.Stop();
+                bool ok = _store.Save(snapshot);
+                if (ok && snapshot.SavedAtUtc is { } stamp &&
+                    (_settings.SavedAtUtc == null || stamp > _settings.SavedAtUtc)) _settings.SavedAtUtc = stamp;
+                return ok;
+            },
+            () => _store.LastError ?? "",
+            message => AutoStartService.Log("switch: " + message));
+        if (!outcome.Ok)
+            _tray?.ShowBalloon(Loc.T("Автозапуск не изменён"), outcome.Error, warning: true);
         ApplySettings();
         _settingsWindow?.SyncTogglesFromSettings();
     }
@@ -803,14 +892,14 @@ public partial class App : Application
                     // Возврат лимита должен завершиться до освобождения профилей и монитора, иначе команда теряется.
                     // Команда выполняется в фоновой цепочке (TaskScheduler.Default), поэтому ждём здесь безопасно.
                     Task<FanCommandResult>? restoreTask = null;
-                    try { restoreTask = _monitor?.SetGpuPowerLimitPercentAsync(restore.SetGpuPowerLimitPercent); } catch { }
+                    try { restoreTask = _monitor?.ApplyProfilePowerAsync(restore, waitForHelper: false); } catch { }
                     if (restoreTask != null && !restoreTask.IsCompleted)
                     {
                         try { restoreTask.Wait(TimeSpan.FromSeconds(3)); } catch { }
                     }
                     if (restoreTask != null && restoreTask.IsCompletedSuccessfully && restoreTask.Result.Ok && profiles != null)
                     {
-                        try { profiles.ConfirmPowerLimitReturned(); } catch { }
+                        try { profiles.ConfirmReadback(restore.Origin); } catch { }
                     }
                 }
             }
@@ -849,12 +938,21 @@ public partial class App : Application
     }
 
     /// <summary>Временные значения профиля игры в файл не попадают: после сбоя виджет откроется таким, каким был до игры.</summary>
-    private void SaveSettingsPreservingPreGameState()
+    private async void SaveSettingsPreservingPreGameState()
+    {
+        var snapshot = BuildSettingsSnapshot();
+        if (await _store.QueueSave(snapshot) && snapshot.SavedAtUtc is { } stamp &&
+            (_settings.SavedAtUtc == null || stamp > _settings.SavedAtUtc)) _settings.SavedAtUtc = stamp;
+    }
+
+    /// <summary>Копия настроек для записи в файл с «доигровыми» значениями интерфейса.</summary>
+    private AppSettings BuildSettingsSnapshot()
     {
         bool? prevCompact = null, prevClick = null;
         _profiles?.TryGetPreGameUiState(out prevCompact, out prevClick);
         // Поток таймера одновременно читает _settings в _profiles.Evaluate: сохраняем копию,
         // чтобы временные «доигровые» значения не попадали в общий объект и чужую логику.
+        if (_settings.ProfileId == Guid.Empty) _settings.ProfileId = Guid.NewGuid();
         var snapshot = _settings.Clone();
         if (prevClick is bool click0) snapshot.ClickThrough = click0;
         if (prevCompact is bool compact0)
@@ -862,8 +960,7 @@ public partial class App : Application
             snapshot.Compact = compact0;
             if (_preGamePosition is { } before) (snapshot.WindowLeft, snapshot.WindowTop) = before;
         }
-        _store.Save(snapshot);
-        if (snapshot.SavedAtUtc is { } stamp) _settings.SavedAtUtc = stamp;
+        return snapshot;
     }
 
     /// <summary>true — установщик запущен и программа закрывается; false — показано сообщение об ошибке, можно попробовать снова.</summary>

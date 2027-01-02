@@ -9,12 +9,14 @@ static void Check(bool condition, string name)
 }
 
 Version current = UpdateService.CurrentVersion;
-    Check(UpdateCheckResult.Format(current) == "4.0.7", "assembly version is 4.0.7: " + current);
+    Check(UpdateCheckResult.Format(current) == "4.0.8", "assembly version is 4.0.8: " + current);
 Version next = new(current.Major, current.Minor + 1, 0);
 string nextTag = "v" + UpdateCheckResult.Format(next);
 Check(UpdateService.TryParseTag("v2.5.1-beta", out var parsed) && parsed == new Version(2, 5, 1), "prerelease tag strips suffix");
 Check(!UpdateService.TryParseTag("latest", out _), "invalid tag rejected");
 
+var mixed = UpdateService.ParseReleasesFeed("<feed xmlns='http://www.w3.org/2005/Atom'><entry><link href='https://github.com/Volmemarus362/PulseEye/releases/tag/v4.1.0-beta.1'/></entry><entry><link href='https://github.com/Volmemarus362/PulseEye/releases/tag/v4.0.7'/></entry></feed>", current);
+Check(!mixed.UpdateAvailable && mixed.LatestVersion == new Version(4,0,7), "stable feed skips beta");
 string json = JsonSerializer.Serialize(new
 {
     tag_name = nextTag,

@@ -13,17 +13,19 @@ namespace PulseEye.Themes;
 internal enum StudioCardKind { Gpu, Cpu, Ram, Fps, Storage, Board, Network }
 
 /// <summary>
-/// Новое поколение вертикальных карточек. В отличие от прежнего движка контент рисуется
-/// прямо в фактическом размере окна: строки получают всю высоту, колонки — всю ширину.
-/// Когда карточки уже не помещаются читаемо, включается плотная плиточная сводка.
+/// Вертикальные карточки виджета в стиле Ember: крупная строка показателя, цветная
+/// смысловая точка у заголовка, тонкая шкала и компактная нижняя строка деталей.
+/// Раскладка работает в фактическом размере окна; при нехватке высоты включается
+/// плотная плиточная сводка.
 /// </summary>
 internal sealed class StudioCardTheme : WidgetTheme
 {
     private const double NaturalWidth = 344;
-    private const double RowGap = 8;
+    private const double RowGap = 6;
     private readonly ThemeSpec _spec;
     private readonly StudioLook _k;
     private Rect? _toggle, _hide, _center, _battery;
+
     public StudioCardTheme(ThemeSpec spec)
     {
         _spec = spec;
@@ -38,6 +40,7 @@ internal sealed class StudioCardTheme : WidgetTheme
     public override Color PreviewBottom => _spec.BgBottom;
     public override Color PreviewAccent => _spec.Accent;
     public override double PreviewCornerRadius => _spec.Radius;
+    internal override StudioLook? Look => _k;
     public override Color GripColor => _spec.Light ? Color.FromArgb(175, 100, 116, 139) : Color.FromArgb(165, 203, 213, 225);
     public override Rect? ToggleButtonBounds(SensorSnapshot s, AppSettings cfg, double ppd) => _toggle;
     public override Rect? HideButtonBounds(SensorSnapshot s, AppSettings cfg, double ppd) => _hide;
@@ -73,45 +76,50 @@ internal sealed class StudioCardTheme : WidgetTheme
         }
 
         var plan = new Plan();
-        // Флаги карточек: для каждой группы младшие биты — основные показатели, старшие — дополнительные.
+        // Флаги: младшие биты — основные показатели группы, старшие — детали.
         bool gMain = On(cfg, MetricKind.GpuLoad) || On(cfg, MetricKind.GpuTemp);
         bool gExtra = On(cfg, MetricKind.GpuMemory) || On(cfg, MetricKind.GpuPower) || On(cfg, MetricKind.GpuHotspot);
         if (gMain || gExtra)
         {
             int bits = Bits((MetricKind.GpuLoad, 1), (MetricKind.GpuTemp, 2), (MetricKind.GpuMemory, 4), (MetricKind.GpuPower, 8), (MetricKind.GpuHotspot, 16));
-            double h = 90 + (gMain && gExtra ? 20 : 0) + (gMain ? 0 : 4);
+            double h = gMain && gExtra ? 102 : gMain ? 78 : 74;
             plan.Groups.Add(new Group(StudioCardKind.Gpu, h, PriorityFor(MetricKind.GpuLoad, MetricKind.GpuTemp, MetricKind.GpuHotspot, MetricKind.GpuMemory, MetricKind.GpuPower), bits));
         }
+
         bool cMain = On(cfg, MetricKind.CpuLoad) || On(cfg, MetricKind.CpuTemp);
         bool cCores = On(cfg, MetricKind.CpuCores);
         if (cMain || cCores)
         {
             int bits = Bits((MetricKind.CpuLoad, 1), (MetricKind.CpuTemp, 2), (MetricKind.CpuCores, 4));
-            double h = 90 + (cMain && cCores ? 56 : 0) + (cCores && !cMain ? 6 : 0);
+            double h = cMain && cCores ? 140 : cMain ? 78 : 94;
             plan.Groups.Add(new Group(StudioCardKind.Cpu, h, PriorityFor(MetricKind.CpuLoad, MetricKind.CpuTemp, MetricKind.CpuCores), bits));
         }
+
         bool rUse = On(cfg, MetricKind.RamUsage), rSpeed = On(cfg, MetricKind.RamSpeed);
         if (rUse || rSpeed)
         {
             int bits = Bits((MetricKind.RamUsage, 1), (MetricKind.RamSpeed, 2));
-            double h = rUse && rSpeed ? 104 : (rUse ? 88 : 78);
+            double h = rUse && rSpeed ? 98 : rUse ? 78 : 72;
             plan.Groups.Add(new Group(StudioCardKind.Ram, h, PriorityFor(MetricKind.RamUsage, MetricKind.RamSpeed), bits));
         }
+
         if (On(cfg, MetricKind.Fps))
-            plan.Groups.Add(new Group(StudioCardKind.Fps, 90, PriorityFor(MetricKind.Fps), 1));
+            plan.Groups.Add(new Group(StudioCardKind.Fps, 92, PriorityFor(MetricKind.Fps), 1));
+
         bool sTemp = On(cfg, MetricKind.SsdTemp), sLoad = On(cfg, MetricKind.SsdLoad);
         if (sTemp || sLoad)
         {
             int disks = s.Disks.Count(d => cfg.IsDiskVisible(d.Index));
-            // Если накопителей ещё нет в первом снимке, место под карточку всё равно резервируем.
-            double rowsHeight = 46 + 22 * (disks == 0 ? 1 : disks);
-            plan.Groups.Add(new Group(StudioCardKind.Storage, Math.Min(170, Math.Max(82, rowsHeight)), PriorityFor(MetricKind.SsdTemp, MetricKind.SsdLoad), Bits((MetricKind.SsdTemp, 1), (MetricKind.SsdLoad, 2))));
+            double h = 31 + 27 * Math.Max(1, disks);
+            plan.Groups.Add(new Group(StudioCardKind.Storage, Math.Min(170, h), PriorityFor(MetricKind.SsdTemp, MetricKind.SsdLoad), Bits((MetricKind.SsdTemp, 1), (MetricKind.SsdLoad, 2))));
         }
+
         if (On(cfg, MetricKind.MoboTemp))
-            plan.Groups.Add(new Group(StudioCardKind.Board, 76, PriorityFor(MetricKind.MoboTemp), 1));
+            plan.Groups.Add(new Group(StudioCardKind.Board, 64, PriorityFor(MetricKind.MoboTemp), 1));
+
         bool nNet = On(cfg, MetricKind.Network), nPing = On(cfg, MetricKind.Ping);
         if (nNet || nPing)
-            plan.Groups.Add(new Group(StudioCardKind.Network, nNet && nPing ? 92 : 76, PriorityFor(MetricKind.Network, MetricKind.Ping), Bits((MetricKind.Network, 1), (MetricKind.Ping, 2))));
+            plan.Groups.Add(new Group(StudioCardKind.Network, nNet && nPing ? 96 : nNet ? 76 : 84, PriorityFor(MetricKind.Network, MetricKind.Ping), Bits((MetricKind.Network, 1), (MetricKind.Ping, 2))));
         return plan;
     }
 
@@ -136,7 +144,7 @@ internal sealed class StudioCardTheme : WidgetTheme
             return;
         }
         StudioDraw.Backdrop(p, _k, width, height, cfg);
-        var header = StudioDraw.Header(p, _k, width, height, s, cfg);
+        var header = StudioDraw.HtmlHeader(p, _k, width, height, s, cfg);
         _toggle = header.Toggle;
         _hide = header.Hide;
         _center = header.Center;
@@ -146,7 +154,7 @@ internal sealed class StudioCardTheme : WidgetTheme
         if (w < 40 || h < 24) return;
         if (groups.Count == 0)
         {
-            p.DrawTextCenteredIn("Нет выбранных показателей", width / 2, y0 + h / 2, 11, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", Math.Max(20, w));
+            p.DrawTextCenteredIn(Loc.T("Нет выбранных показателей"), width / 2, y0 + h / 2, 11, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", Math.Max(20, w));
             return;
         }
 
@@ -165,8 +173,8 @@ internal sealed class StudioCardTheme : WidgetTheme
         }
         double sumNat = rowNat.Sum();
         double freeH = h - RowGap * (rows - 1);
-        // Запас 16% нужен для читаемых подписей. Если его нет — плиточная сводка заполнит окно целиком.
-        if (freeH < sumNat * 0.84 || freeH < rows * 54)
+        // Ниже запаса 3% строки начинают наезжать друг на друга — переходим к плиточной сводке.
+        if (freeH < sumNat * 0.97 || freeH < rows * 54)
         {
             StudioDense.Render(p, _k, x0, y0, w, h, s, cfg);
             return;
@@ -201,451 +209,501 @@ internal sealed class StudioCardTheme : WidgetTheme
         }
     }
 
-    // ---------- helpers ----------
-    private (Brush primary, Brush muted, Brush dim) Ink => (Painter.Br(_k.Text), Painter.Br(_k.Muted), Painter.Br(_k.Dim));
-    private static string MemoryText(double used, double total) => Loc.Format("{0} / {1} ГБ", Fmt.N(used, "0.0"), Fmt.N(total, "0.0"));
-    private static string TempText(double value) => Fmt.N(value) + "°C";
-    private static Color Series(StudioLook k, Color accent, Color accent2)
+    // ---------- палитра и мелкие помощники ----------
+    private static Color Col(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
+    private Color Ink => _k.Text;
+    private Color Ink2 => Painter.Mix(_k.Text, _k.Muted, 0.45);
+    private Color ModelColor => Painter.Mix(_k.Muted, _k.Text, 0.55);
+    private Color UnitColor => _k.Muted;
+    private Color Copper => _k.Id is "ember" or "horizon-ember" ? Col(255, 139, 77) : _k.Accent2;
+    private Color Fg => _k.Light ? Colors.Black : Colors.White;
+    private Color RuleColor => StudioDraw.A(Fg, (byte)(_k.Light ? 26 : 15));
+    private Color Track => StudioDraw.A(Fg, (byte)(_k.Light ? 30 : 20));
+    private double CardR => Math.Min(_k.Id is "ember" or "horizon-ember" ? 13 : _k.CardRadius, 13);
+
+    private static string MemoryText(double used, double total) => total > 0 ? Loc.Format("{0} / {1} ГБ", Fmt.N(used, "0.0"), Fmt.N(total, "0.0")) : "—";
+
+    private void CardBg(Painter p, Rect c, Color accent)
     {
-        var c = Painter.Mix(accent, accent2, 0.25);
-        return k.Light ? Painter.Mix(c, Colors.Black, 0.08) : Painter.Mix(c, Colors.White, 0.08);
+        if (_k.Id is "ember" or "horizon-ember")
+        {
+            var g = new LinearGradientBrush(new GradientStopCollection
+            {
+                new GradientStop(Painter.Mix(Col(26, 29, 36), accent, 0.07), 0),
+                new GradientStop(Col(20, 22, 27), 0.46),
+                new GradientStop(Col(15, 17, 21), 1),
+            }, new Point(0.90, 0), new Point(0.10, 1));
+            g.Freeze();
+            p.RoundRect(g, Painter.Br(StudioDraw.A(Colors.White, 17)), 1, c.X, c.Y, c.Width, c.Height, CardR);
+            p.RoundRect(null, Painter.Br(StudioDraw.A(Colors.White, 11)), 1, c.X + 1, c.Y + 1, c.Width - 2, c.Height - 2, Math.Max(0, CardR - 1));
+        }
+        else
+        {
+            StudioDraw.Card(p, _k, c.X, c.Y, c.Width, c.Height, accent, CardR);
+        }
+        p.SetClipRounded(c.X, c.Y, c.Width, c.Height, CardR);
     }
-    private void BadgeLabel(Painter p, Rect card, SensorSnapshot s, AppSettings cfg, double pad, Color accent, string badge, string title)
+
+    /// <summary>Заголовок карточки: цветная точка-светлячок, разрядка названия и модель справа.</summary>
+    private void Head(Painter p, Rect c, Color accent, string title, string model, bool pill = false, bool dot = false, Color? modelColor = null, ImageSource? icon = null)
     {
-        double x = card.X + pad, y = card.Y + Math.Min(pad, 10);
-        // Компактная цветная плашка группы — как маленький жетон устройства.
-        var tf = p.MakeText(badge, _k.Horizon ? 7.6 : 8.1, Painter.Br(_k.Light ? Painter.Mix(accent, Colors.Black, 0.22) : Painter.Mix(accent, Colors.White, 0.45)), FontWeights.Bold, "Segoe UI");
-        double bw = Math.Min(48, Math.Max(25, tf.Width + 11)), bh = _k.Horizon ? 16.5 : 17;
-        p.RoundRect(StudioDraw.Gradient(StudioDraw.A(accent, (byte)(_k.Light ? 30 : 46)), StudioDraw.A(_k.Accent2, (byte)(_k.Light ? 18 : 24)), 35), Painter.Br(StudioDraw.A(accent, (byte)(_k.Light ? 95 : 100))), 1, x, y, bw, bh, 5.5);
-        p.DrawTextCenteredIn(badge, x + bw / 2, y + bh / 2, _k.Horizon ? 7.6 : 8.1, Painter.Br(_k.Light ? Painter.Mix(accent, Colors.Black, 0.22) : Painter.Mix(accent, Colors.White, 0.45)), FontWeights.Bold, "Segoe UI", bw - 4);
-        double tx = x + bw + 7;
-        var titleBrush = Painter.Br(_k.Text);
-        double ts = _k.Horizon ? 11.0 : 12.0;
-        bool dots = card.Width >= 250 && !_k.Light;
-        p.DrawText(title, tx, y + (bh - ts * 1.32) / 2, ts, titleBrush, FontWeights.Bold, "Segoe UI", Math.Max(8, card.Right - pad - tx - (dots ? 24 : 0)));
-        // Декор: три затухающие точки в правом верхнем углу карточки.
-        if (dots)
-            StudioDraw.Dots(p, card.Right - pad - 10, y + bh / 2, 22, accent, _k.Accent2);
+        double x = c.X + 12, right = c.Right - 12, cy = c.Y + 15.2;
+        p.Dc.DrawEllipse(Painter.Br(StudioDraw.A(accent, 34)), null, new Point(x + 2.5, cy), 4.4, 4.4);
+        p.Dc.DrawEllipse(Painter.Br(accent), null, new Point(x + 2.5, cy), 2.35, 2.35);
+        double titleX = x + 9.2;
+        double titleW = StudioDraw.Tracked(p, title.ToUpper(Loc.Culture), titleX, cy - 5.7, 9.7, Ink2, FontWeights.SemiBold, "Segoe UI", 0.8, 150);
+        double avail = right - (titleX + titleW + 8);
+        if (avail < 12) return;
+
+        if (pill)
+        {
+            Color pcol = modelColor ?? Painter.Mix(accent, _k.Text, 0.55);
+            double maxPill = Math.Min(avail, c.Width * 0.58);
+            var probe = p.MakeText(model ?? "", 9, Painter.Br(pcol), FontWeights.Medium, "Segoe UI");
+            double extra = icon != null ? 13 : 0;
+            double pillW = Math.Min(maxPill, Math.Max(26, Math.Min(probe.Width, maxPill - 14 - extra) + 14 + extra));
+            double ph = 16.2, px = right - pillW, py = cy - ph / 2;
+            p.RoundRect(Painter.Br(StudioDraw.A(accent, _k.Light ? (byte)20 : (byte)19)),
+                Painter.Br(StudioDraw.A(accent, _k.Light ? (byte)76 : (byte)72)), 1, px, py, pillW, ph, ph / 2);
+            double tx = px + 7;
+            if (icon != null)
+            {
+                p.Dc.DrawImage(icon, new Rect(tx, py + 3.2, 10, 10));
+                tx += 13;
+            }
+            p.DrawText(model ?? "", tx, py + 3.0, 9, Painter.Br(pcol), FontWeights.Medium, "Segoe UI", Math.Max(6, pillW - (tx - px) - 7));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(model)) return;
+        Color mc = modelColor ?? ModelColor;
+        var mf = p.MakeText(model, 10, Painter.Br(mc), FontWeights.Normal, "Segoe UI");
+        if (dot)
+        {
+            if (mf.Width <= avail)
+                p.Dc.DrawEllipse(Painter.Br(_k.Good), null, new Point(right - mf.Width - 7.2, cy), 2.1, 2.1);
+            p.DrawTextRight(model, right, cy - 5.8, 10, Painter.Br(mc), FontWeights.Normal, "Segoe UI", avail);
+        }
+        else
+        {
+            p.DrawTextRight(model, right, cy - 5.8, 10, Painter.Br(mc), FontWeights.Normal, "Segoe UI", avail);
+        }
+    }
+
+    private double Big(Painter p, double x, double top, string value, string unit, double size, Color color, double unitSize, double unitTop)
+    {
+        double vw = p.DrawText(value, x, top, size, Painter.Br(color), _k.NumWeight, _k.Num);
+        if (!string.IsNullOrEmpty(unit))
+            p.DrawText(unit, x + vw + 2.4, top + unitTop, unitSize, Painter.Br(UnitColor), FontWeights.Medium, "Segoe UI");
+        return vw;
+    }
+
+    /// <summary>Температура справа от крупного числа: подпись сверху, значение и °C по правому краю.</summary>
+    private void TempRight(Painter p, double right, double bigTop, double? temp, double size, Color color)
+    {
+        p.DrawTextRight(Loc.T("Температура"), right, bigTop + 1.5, 9, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI", 92);
+        string val = temp.HasValue ? Fmt.N(temp.Value) : "—";
+        var vf = p.MakeText(val, size, Painter.Br(color), _k.NumWeight, _k.Num);
+        var uf = p.MakeText("°C", size * 0.48, Painter.Br(UnitColor), FontWeights.Medium, "Segoe UI");
+        double total = vf.Width + (temp.HasValue ? 1.8 + uf.Width : 0);
+        double vx = right - total;
+        p.DrawText(val, vx, bigTop + 9, size, Painter.Br(color), _k.NumWeight, _k.Num);
+        if (temp.HasValue)
+            p.DrawText("°C", vx + vf.Width + 1.8, bigTop + 9 + size * 0.58, size * 0.48, Painter.Br(UnitColor), FontWeights.Medium, "Segoe UI");
+    }
+
+    private void BigTempLeft(Painter p, double x, double y, double? temp, double size, Color color)
+    {
+        p.DrawText(Loc.T("Температура"), x, y + 1.5, 9, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI");
+        Big(p, x, y + 9, temp.HasValue ? Fmt.N(temp.Value) : "—", temp.HasValue ? "°C" : "", size, color, 11, size * 0.62);
+    }
+
+    private double Stat(Painter p, double x, double y, string label, string value, Color? valueColor = null, double maxW = 999)
+    {
+        double lw = StudioDraw.Tracked(p, label.ToUpper(Loc.Culture), x, y + 1.8, 7.6, _k.Muted, FontWeights.SemiBold, "Segoe UI", 0.55, Math.Max(20, maxW));
+        double avail = Math.Max(8, maxW - lw - 4.5);
+        double vw = p.DrawText(value, x + lw + 4.5, y - 0.2, 9.5, Painter.Br(valueColor ?? Ink2), FontWeights.Medium, _k.Num, avail);
+        return lw + 4.5 + vw;
+    }
+
+    private void Rule(Painter p, double x1, double x2, double y)
+    {
+        if (x2 <= x1) return;
+        double half = 0.5;
+        p.Dc.DrawLine(Painter.Stroke(Painter.Br(RuleColor), 1), new Point(x1, Math.Round(y) + half), new Point(x2, Math.Round(y) + half));
+    }
+
+    private void StatBar(Painter p, double x, double y, double w, double h, double fraction, Color accent)
+    {
+        if (w <= 2) return;
+        Color from = StudioDraw.A(_k.Light ? Painter.Mix(accent, _k.Text, 0.15) : accent, 158);
+        Color to = accent;
+        StudioDraw.Bar(p, x, y, w, h, Math.Clamp(fraction, 0, 1), from, to, Track);
+    }
+
+    private void Arrow(Painter p, double x, double yTop, double yBottom, bool down, Color color)
+    {
+        var pen = Painter.Stroke(Painter.Br(StudioDraw.A(color, _k.Light ? (byte)205 : (byte)225)), 1.15);
+        p.Dc.DrawLine(pen, new Point(x, yTop), new Point(x, yBottom));
+        double ty = down ? yBottom : yTop;
+        double dir = down ? -1 : 1;
+        p.Dc.DrawLine(pen, new Point(x, ty), new Point(x - 3.0, ty + 3.2 * dir));
+        p.Dc.DrawLine(pen, new Point(x, ty), new Point(x + 3.0, ty + 3.2 * dir));
     }
 
     // ---------- GPU ----------
-    private void DrawGpu(Painter p, Rect card, SensorSnapshot s, AppSettings cfg, int bits)
+    private void DrawGpu(Painter p, Rect c, SensorSnapshot s, AppSettings cfg, int bits)
     {
         bool gLoad = (bits & 1) != 0, gTemp = (bits & 2) != 0, gMem = (bits & 4) != 0, gPow = (bits & 8) != 0, gHot = (bits & 16) != 0;
-        bool main = gLoad || gTemp;
-        double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.11, 6, 11);
-        var accent = _k.Id is "ember" or "horizon-ember" ? _k.Tone(0) : Painter.Col(45, 212, 191);
-        StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), true);
-        double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
-        double cy = card.Y + topPad + 25;
-        BadgeLabel(p, card, s, cfg, pad, accent, "GPU", s.GpuTitle);
-        if (!main)
+        Color accent = _k.Tone(0);
+        CardBg(p, c, accent);
+        try
         {
-            DrawExtras(p, x, card.Y + topPad + 30, card.Width - 2 * pad, bottom - card.Y - topPad - 30, s, gMem, gPow, gHot, (gMem ? 1 : 0) + (gPow ? 1 : 0) + (gHot ? 1 : 0) >= 2 ? 1 : 0);
-            return;
-        }
-        double extrasH = (gMem || gPow || gHot) ? 20 : 0;
-        double mainBottom = bottom - (extrasH > 0 ? extrasH + 5 : 0);
-        double avail = Math.Max(8, mainBottom - cy);
-        double bigSize = Math.Clamp(avail * 0.66, 18, 29);
-        double numRight = x;
-        if (gLoad)
-        {
-            string text = s.GpuOk ? Fmt.N(Math.Round(s.GpuLoad)) + "%" : "—";
-            var brush = Painter.Br(s.GpuOk ? _k.Text : _k.Dim);
-            numRight = x + p.DrawText(text, x, cy - 2, bigSize, brush, FontWeights.Bold, _k.Num);
-        }
-        if (gTemp)
-        {
-            bool ok = s.GpuTempOk;
-            string lab = ok ? Loc.T("Температура") : s.GpuOk ? Loc.T("датчик недоступен") : Loc.T(s.GpuStatus);
-            var labBrush = Painter.Br(_k.Muted);
-            double labY = cy + 1;
-            p.DrawTextRight(lab, right, labY, _k.Horizon ? 8.4 : 8.0, labBrush, FontWeights.SemiBold, "Segoe UI", right - Math.Max(x, numRight + 12));
-            string val = ok ? TempText(s.GpuTemp) : "—";
-            var vc = ok ? Painter.TempColor(s.GpuTemp) : _k.Dim;
-            p.DrawTextRight(val, right, cy + 14, Math.Clamp(bigSize * 0.72, 15, 20.5), Painter.Br(vc), FontWeights.Bold, _k.Num);
-        }
-        if (gLoad)
-        {
-            // График нагрузки занимает свободную середину карточки и подстраивается под её ширину.
-            double graphLeft = Math.Max(x + bigSize * (gLoad ? 1.55 : 0), numRight + 14);
-            double graphRight = gTemp ? right - 92 : right - 4;
-            if (graphRight - graphLeft >= 38)
+            Head(p, c, accent, Loc.T("Видеокарта"), s.GpuTitle);
+            double x = c.X + 12, right = c.Right - 12, bigY = c.Y + 25;
+            if (gLoad)
             {
-                double gh = Math.Clamp(avail * 0.62, 10, 31);
-                double gy = cy + (avail - gh) / 2 + 2;
-                if (s.GpuOk && s.GpuHistory.Length >= 2)
-                    p.Sparkline(s.GpuHistory, graphLeft, gy, graphRight - graphLeft, gh, accent);
-                else
-                    p.Dc.DrawLine(Painter.Stroke(Painter.Br(_k.Dim), 1.2), new Point(graphLeft, gy + gh / 2), new Point(graphRight, gy + gh / 2));
+                Big(p, x, bigY, Fmt.N(s.GpuLoad), "%", 33, Ink, 11.5, 20.5);
+                if (gTemp) TempRight(p, right, bigY, s.GpuOk ? s.GpuTemp : null, 22, Copper);
+                StatBar(p, x, bigY + 33 + 6, right - x, 4, s.GpuLoad / 100.0, accent);
             }
-        }
-        if (extrasH > 0)
-            DrawExtras(p, x, bottom - extrasH + 1, card.Width - 2 * pad, extrasH, s, gMem, gPow, gHot, 0);
-    }
-
-    private void DrawExtras(Painter p, double x, double y, double w, double h, SensorSnapshot s, bool gMem, bool gPow, bool gHot, int mode)
-    {
-        if (!gMem && !gPow && !gHot) return;
-        double gap = 7;
-        bool hotOk = s.GpuHotspotC.HasValue;
-        Color hotColor = hotOk ? Painter.TempColor(s.GpuHotspotC!.Value) : _k.Dim;
-        if (mode == 1)
-        {
-            int n = (gMem ? 1 : 0) + (gPow ? 1 : 0) + (gHot ? 1 : 0);
-            double cw = (w - gap * (n - 1)) / Math.Max(1, n);
-            int col = 0;
-            if (gMem) { DrawInfo(p, x + col++ * (cw + gap), y, cw, h, Loc.T("Видеопамять"), s.GpuMemTotalMb > 0 ? MemoryText(s.GpuMemUsedMb / 1024.0, s.GpuMemTotalMb / 1024.0) : "—", _k.Text, 0.45); }
-            if (gHot) { DrawInfo(p, x + col++ * (cw + gap), y, cw, h, "GPU Hotspot", hotOk ? TempText(s.GpuHotspotC!.Value) : "—", hotOk ? hotColor : _k.Dim, 0.45); }
-            if (gPow) { DrawInfo(p, x + col * (cw + gap), y, cw, h, Loc.T("Питание ГП"), s.GpuPowerW > 0 ? Loc.Format("{0} Вт", Fmt.N(s.GpuPowerW)) : "—", _k.Text, 0.45); }
-            return;
-        }
-        int extraCount = (gMem ? 1 : 0) + (gPow ? 1 : 0) + (gHot ? 1 : 0);
-        // Видеопамяти нужна чуть большая капсула, остальные делят оставшееся место поровну.
-        double memW = gMem ? (extraCount == 1 ? Math.Min(w, 178) : extraCount == 2 ? Math.Min(w, 142) : Math.Min(118, w * 0.39)) : 0;
-        int others = extraCount - (gMem ? 1 : 0);
-        double restW = w - (gMem ? memW + (others > 0 ? gap : 0) : 0);
-        double smallW = others > 0 ? (restW - gap * (others - 1)) / others : 0;
-        double xPos = x;
-        if (gMem)
-        {
-            string text = s.GpuMemTotalMb > 0 ? MemoryText(s.GpuMemUsedMb / 1024.0, s.GpuMemTotalMb / 1024.0) : "—";
-            p.RoundRect(Painter.Br(StudioDraw.A(_k.Text, (byte)(_k.Light ? 15 : 22))), Painter.Br(StudioDraw.A(accent_teal, (byte)(_k.Light ? 70 : 70))), 0.9, xPos, y, memW, h, 6);
-            p.DrawText("VRAM", xPos + 7, y + (h - 8.1 * 1.3) / 2, 7.6, Painter.Br(_k.Light ? Painter.Mix(accent_teal, Colors.Black, 0.3) : Painter.Mix(accent_teal, Colors.White, 0.3)), FontWeights.Bold, "Segoe UI");
-            p.DrawTextRight(text, xPos + memW - 7, y + (h - 8.5 * 1.3) / 2, 8.5, Painter.Br(s.GpuMemTotalMb > 0 ? _k.Text : _k.Dim), FontWeights.SemiBold, "Bahnschrift", memW - 45);
-            xPos += memW + gap;
-        }
-        if (gHot && smallW > 20)
-        {
-            Color edge = hotOk ? hotColor : _k.Muted;
-            p.RoundRect(Painter.Br(StudioDraw.A(_k.Text, (byte)(_k.Light ? 15 : 22))), Painter.Br(StudioDraw.A(edge, (byte)82)), 0.9, xPos, y, smallW, h, 6);
-            p.DrawText("HOT", xPos + 6, y + (h - 7.6 * 1.3) / 2, 7.3, Painter.Br(_k.Light ? Painter.Mix(edge, Colors.Black, 0.25) : Painter.Mix(edge, Colors.White, 0.25)), FontWeights.Bold, "Segoe UI");
-            string val = hotOk ? Fmt.N(s.GpuHotspotC!.Value) + "°" : "—";
-            p.DrawTextRight(val, xPos + smallW - 6, y + (h - 9.2 * 1.3) / 2, 9.2, Painter.Br(hotOk ? hotColor : _k.Dim), FontWeights.Bold, "Bahnschrift", smallW - 32);
-            xPos += smallW + gap;
-        }
-        if (gPow && smallW > 20)
-        {
-            double avail = Math.Min(smallW, x + w - xPos);
-            p.RoundRect(Painter.Br(StudioDraw.A(_k.Text, (byte)(_k.Light ? 15 : 22))), Painter.Br(StudioDraw.A(_k.Warn, (byte)75)), 0.9, xPos, y, avail, h, 6);
-            string val = s.GpuPowerW > 0 ? Loc.Format("{0} Вт", Fmt.N(s.GpuPowerW)) : "—";
-            p.DrawTextCenteredIn(val, xPos + avail / 2, y + h / 2, 9.2, Painter.Br(s.GpuPowerW > 0 ? _k.Text : _k.Dim), FontWeights.SemiBold, "Bahnschrift", avail - 10);
-        }
-    }
-    private Color accent_teal => _k.Tone(0);
-    private Color accent_gpuBlue => _k.Tone(1);
-    private Color accent_violet => _k.Tone(2);
-    private Color accent_green => _k.Tone(3);
-    private Color accent_indigo => _k.Tone(4);
-    private Color accent_pink => _k.Tone(5);
-
-    private void DrawInfo(Painter p, double x, double y, double w, double h, string label, string value, Color valueColor, double valueFraction = 0.5)
-    {
-        double labelSize = StudioDraw.FitSize(p, label, w, 8.8, 7, FontWeights.SemiBold, "Segoe UI");
-        p.DrawText(label, x, y, labelSize, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", w);
-        double size = StudioDraw.FitSize(p, value, w - 6, Math.Clamp(h * valueFraction, 14, 29), 9, FontWeights.Bold, _k.Num);
-        p.DrawText(value, x, y + 15, size, Painter.Br(valueColor), FontWeights.Bold, _k.Num, w);
-    }
-
-    // ---------- CPU ----------
-    private void DrawCpu(Painter p, Rect card, SensorSnapshot s, AppSettings cfg, int bits)
-    {
-        bool cLoad = (bits & 1) != 0, cTemp = (bits & 2) != 0, cCores = (bits & 4) != 0;
-        bool main = cLoad || cTemp;
-        double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.11, 6, 11);
-        var accent = accent_gpuBlue;
-        StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), true);
-        double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
-        double cy = card.Y + topPad + 25;
-        BadgeLabel(p, card, s, cfg, pad, accent, "CPU", string.IsNullOrWhiteSpace(s.CpuName) ? Loc.T("Процессор") : s.CpuName);
-        bool showCores = cCores && (main ? card.Height >= 102 : card.Height >= 68);
-        if (!main && !showCores) return;
-        double coresH = showCores ? (main ? Math.Clamp(card.Height * 0.27, 32, 41) : bottom - cy) : 0;
-        double mainBottom = bottom - (coresH > 0 && main ? coresH + 4 : 0);
-        double avail = Math.Max(8, mainBottom - cy);
-        double bigSize = Math.Clamp(avail * 0.66, 18, 29);
-        if (main)
-        {
-            double numRight = x;
-            if (cLoad)
+            else if (gTemp)
             {
-                string text = Fmt.N(Math.Round(s.CpuLoad)) + "%";
-                numRight = x + p.DrawText(text, x, cy - 2, bigSize, Painter.Br(_k.Text), FontWeights.Bold, _k.Num);
+                BigTempLeft(p, x, bigY, s.GpuOk ? s.GpuTemp : null, 28, Copper);
             }
-            if (cTemp)
+
+            if (gMem || gPow || gHot)
             {
-                bool ok = s.CpuTempC.HasValue;
-                string lab = ok ? Loc.T("Температура") : Loc.T(s.CpuTempStatus);
-                p.DrawTextRight(lab, right, cy + 1, _k.Horizon ? 8.4 : 8.0, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", right - Math.Max(x, numRight + 10));
-                double valSize = Math.Clamp(bigSize * 0.72, 15, 20.5);
-                string val = ok ? TempText(s.CpuTempC!.Value) : "—";
-                var vc = ok ? Painter.TempColor(s.CpuTempC!.Value) : _k.Dim;
-                p.DrawTextRight(val, right, cy + 14, valSize, Painter.Br(vc), FontWeights.Bold, _k.Num);
-            }
-            if (cLoad)
-            {
-                double graphLeft = Math.Max(x + bigSize * 1.55, numRight + 14);
-                double graphRight = cTemp ? right - 92 : right - 4;
-                if (graphRight - graphLeft >= 38)
+                double footTop = c.Bottom - 20;
+                Rule(p, x, right, c.Bottom - 25);
+                double sx = x;
+                double avail = right - x;
+                if (gMem)
                 {
-                    double gh = Math.Clamp(avail * 0.62, 10, 31);
-                    double gy = cy + (avail - gh) / 2 + 2;
-                    if (s.CpuHistory.Length >= 2)
-                        p.Sparkline(s.CpuHistory, graphLeft, gy, graphRight - graphLeft, gh, accent);
-                    else
-                        p.Dc.DrawLine(Painter.Stroke(Painter.Br(_k.Dim), 1.2), new Point(graphLeft, gy + gh / 2), new Point(graphRight, gy + gh / 2));
+                    string mem = MemoryText(s.GpuMemUsedMb / 1024.0, s.GpuMemTotalMb / 1024.0);
+                    sx += Stat(p, sx, footTop, "VRAM", mem, maxW: avail) + 8;
+                }
+                if (gHot)
+                {
+                    string hs = s.GpuHotspotC.HasValue ? Fmt.N(s.GpuHotspotC.Value) + "°" : "—";
+                    sx += Stat(p, sx, footTop, "HOTSPOT", hs, maxW: Math.Max(30, right - sx)) + 8;
+                }
+                if (gPow)
+                {
+                    string pw = Loc.Format("{0} Вт", Fmt.N(s.GpuPowerW));
+                    Stat(p, sx, footTop, Loc.T("ПИТАНИЕ GPU"), pw, maxW: Math.Max(30, right - sx));
                 }
             }
         }
-        if (showCores)
-            DrawCoreBars(p, x, bottom - coresH, card.Width - 2 * pad, coresH, s.CpuCores);
+        finally { p.ClearClip(); }
     }
 
-    private void DrawCoreBars(Painter p, double x, double y, double w, double h, double[] cores)
+    // ---------- CPU ----------
+    private void DrawCpu(Painter p, Rect c, SensorSnapshot s, AppSettings cfg, int bits)
     {
-        if (cores.Length == 0) cores = Enumerable.Repeat(0.0, 16).ToArray();
-        int n = cores.Length;
-        int cols = w >= 230 ? 8 : 4;
-        // Ниже этой высоты строки цифры попадают на полосы следующего ряда.
-        const double numberRow = 9.5;
-        while (cols < 16 && h / Math.Ceiling(n / (double)cols) < numberRow && w / (cols * 2) >= 14) cols *= 2;
-        int rows = (int)Math.Ceiling(n / (double)cols);
-        double rowH = h / Math.Max(1, rows);
-        double cellW = w / cols;
-        double numSize = Math.Clamp(rowH * 0.35, 6.2, 7.6);
+        bool cLoad = (bits & 1) != 0, cTemp = (bits & 2) != 0, cCores = (bits & 4) != 0;
+        Color accent = _k.Tone(1);
+        CardBg(p, c, accent);
+        try
+        {
+            Head(p, c, accent, Loc.T("Процессор"), s.CpuName);
+            double x = c.X + 12, right = c.Right - 12, bigY = c.Y + 25;
+            if (cLoad)
+            {
+                Big(p, x, bigY, s.CpuLoadOk ? Fmt.N(s.CpuLoad) : "—", s.CpuLoadOk ? "%" : "", 33, s.CpuLoadOk ? Ink : _k.Dim, 11.5, 20.5);
+                if (cTemp) TempRight(p, right, bigY, s.CpuTempC, 22, Copper);
+                double barY = bigY + 33 + 6;
+                StatBar(p, x, barY, right - x, 4, s.CpuLoadOk ? s.CpuLoad / 100.0 : 0, accent);
+            }
+            else if (cTemp)
+            {
+                BigTempLeft(p, x, bigY, s.CpuTempC, 28, Copper);
+            }
+
+            if (cCores)
+            {
+                double coresTop = cLoad ? c.Y + 25 + 33 + 6 + 4 + 8 : c.Y + 28;
+                if (cLoad) Rule(p, x, right, coresTop - 7);
+                DrawCores(p, x, coresTop, right - x, s, accent);
+            }
+        }
+        finally { p.ClearClip(); }
+    }
+
+    private void DrawCores(Painter p, double x, double y, double w, SensorSnapshot s, Color accent)
+    {
+        var cores = s.CpuCores;
+        if (cores.Length == 0)
+        {
+            p.DrawText(Loc.T("Нет данных"), x, y + 6, 10, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI");
+            return;
+        }
+        double labelY = y + 0.5;
+        StudioDraw.Tracked(p, Loc.T("ПО ПОТОКАМ").ToUpper(Loc.Culture), x, labelY, 8.2, _k.Muted, FontWeights.SemiBold, "Segoe UI", 0.6, w - 80);
+        double max = cores.Max();
+        p.DrawTextRight(Loc.T("МАКС.") + " " + Fmt.N(max) + "%", x + w, labelY - 0.8, 8.6, Painter.Br(StudioDraw.A(_k.Good, 230)), FontWeights.SemiBold, _k.Num, 78);
+
+        int n = Math.Min(cores.Length, 16);
+        const double gap = 2, barH = 32;
+        double colW = (w - gap * (n - 1)) / n;
+        double barW = Math.Min(9, Math.Max(3, colW));
+        double barsTop = y + 14;
         for (int i = 0; i < n; i++)
         {
-            int col = i % cols, row = i / cols;
-            double cx = x + col * cellW, ry = y + row * rowH;
-            double v = Math.Clamp(cores[i], 0, 100);
-            Color c = v >= 85 ? _k.Warn : v >= 60 ? Painter.Mix(accent_gpuBlue, accent_violet, 0.36) : accent_gpuBlue;
-            double trackY = ry + rowH * 0.17, barH = Math.Max(2.2, Math.Min(4.6, rowH * 0.20));
-            StudioDraw.Bar(p, cx, trackY, Math.Max(2, cellW - 3), barH, v / 100.0, accent_gpuBlue, _k.Horizon ? _k.Accent2 : accent_violet, StudioDraw.A(_k.Text, (byte)(_k.Light ? 24 : 24)));
-            if (rowH < numberRow) continue;
-            p.DrawText(Fmt.N(Math.Round(v)), cx + 0.2, ry + rowH * 0.17 + barH + Math.Max(1.2, rowH * 0.08), numSize, Painter.Br(v >= 85 ? _k.Warn : _k.Muted), FontWeights.SemiBold, "Bahnschrift", Math.Max(4, cellW - 2.5));
+            double cx = x + i * (colW + gap) + colW / 2;
+            double bx = cx - barW / 2;
+            p.RoundRect(Painter.Br(Track), null, 0, bx, barsTop, barW, barH, 3);
+            double f = Math.Clamp(cores[i] / 100.0, 0, 1);
+            double fh = Math.Max(f > 0 ? 2.0 : 0.0, f * barH);
+            if (fh > 0)
+            {
+                var g = StudioDraw.Gradient(accent, StudioDraw.A(accent, 128), 90);
+                p.RoundRect(g, null, 0, bx, barsTop + barH - fh, barW, fh, 2.5);
+            }
+            p.DrawTextCenteredIn(Fmt.N(cores[i]), cx, barsTop + barH + 8.0, n > 12 ? 7.6 : 8.0, Painter.Br(_k.Muted), FontWeights.Medium, _k.Num, Math.Max(10, colW + 4));
         }
     }
 
     // ---------- RAM ----------
-    private void DrawRam(Painter p, Rect card, SensorSnapshot s, AppSettings cfg, int bits)
+    private void DrawRam(Painter p, Rect c, SensorSnapshot s, AppSettings cfg, int bits)
     {
-        bool use = (bits & 1) != 0, speed = (bits & 2) != 0;
-        double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.11, 6, 11);
-        var accent = accent_violet;
-        StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), true);
-        double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
-        double cy = card.Y + topPad + 25;
-        BadgeLabel(p, card, s, cfg, pad, accent, "RAM", "Оперативная память");
-        if (!use && !speed) return;
-        if (use)
+        bool rUse = (bits & 1) != 0, rSpeed = (bits & 2) != 0;
+        Color accent = _k.Tone(2);
+        CardBg(p, c, accent);
+        try
         {
-            bool both = speed;
-            double bigSize = Math.Clamp((bottom - cy) * (both ? 0.57 : 0.66), 21, 29);
-            p.DrawText(Fmt.N(Math.Round(s.RamLoadPercent)) + "%", x, cy - 2, bigSize, Painter.Br(_k.Text), FontWeights.Bold, _k.Num);
-            p.DrawTextRight(MemoryText(s.RamUsedGb, s.RamTotalGb), right, cy + Math.Max(4, bigSize * 0.30), 9.1, Painter.Br(_k.Muted), FontWeights.Regular, "Segoe UI", right - x - bigSize * 1.75);
-            double barY = bottom - (both ? 23 : 8);
-            double barH = both ? 6 : 6;
-            StudioDraw.Bar(p, x, barY, card.Width - 2 * pad, barH, s.RamLoadPercent / 100.0,
-                _k.Horizon ? _k.Accent2 : accent, _k.Horizon ? _k.GlowB : _k.Accent2, StudioDraw.A(_k.Text, (byte)(_k.Light ? 20 : 30)));
-            if (both)
+            Head(p, c, accent, Loc.T("Оперативная память"), "");
+            double x = c.X + 12, right = c.Right - 12, bigY = c.Y + 25;
+            if (rUse)
             {
-                string cfgLine = s.RamSpeedText;
-                if (!string.IsNullOrWhiteSpace(s.RamConfigText)) cfgLine += " · " + s.RamConfigText;
-                double inner = card.Width - 2 * pad;
-                double lineW = p.DrawTextRight(cfgLine, right, bottom - 11.8, 9.0, Painter.Br(_k.Text), FontWeights.SemiBold, "Segoe UI", Math.Max(30, inner * 0.66));
-                p.DrawText(Loc.T("Скорость памяти"), x, bottom - 11.2, 8.4, Painter.Br(_k.Muted), FontWeights.Regular, "Segoe UI", Math.Max(20, inner - lineW - 8));
+                Big(p, x, bigY, s.RamTotalGb > 0 ? Fmt.N(s.RamLoadPercent) : "—", s.RamTotalGb > 0 ? "%" : "", 33, s.RamTotalGb > 0 ? Ink : _k.Dim, 11.5, 20.5);
+                p.DrawTextRight(MemoryText(s.RamUsedGb, s.RamTotalGb), right, bigY + 11, 10.6, Painter.Br(Ink2), FontWeights.Medium, "Segoe UI", Math.Max(40, right - x - 80));
+                StatBar(p, x, bigY + 33 + 6, right - x, 4, s.RamTotalGb > 0 ? s.RamLoadPercent / 100.0 : 0, accent);
+            }
+            else if (rSpeed)
+            {
+                p.DrawText(s.RamSpeedText, x, bigY, 24, Painter.Br(Ink), _k.NumWeight, _k.Num, right - x);
+                string cfgLine = s.RamConfigText;
+                if (!string.IsNullOrWhiteSpace(cfgLine))
+                    p.DrawText(cfgLine, x, bigY + 27, 9.5, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI", right - x);
+            }
+
+            if (rUse && rSpeed)
+            {
+                double footTop = c.Bottom - 20;
+                Rule(p, x, right, c.Bottom - 25);
+                p.DrawText(Loc.T("Скорость памяти"), x, footTop + 1, 9.0, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI", 130);
+                string speed = s.RamSpeedText;
+                if (!string.IsNullOrWhiteSpace(s.RamConfigText)) speed += " · " + s.RamConfigText;
+                p.DrawTextRight(speed, right, footTop - 0.2, 9.5, Painter.Br(Ink2), FontWeights.Medium, "Segoe UI", Math.Max(60, right - x - 120));
             }
         }
-        else
-        {
-            double bigSize = Math.Clamp((bottom - cy) * 0.66, 21, 29);
-            p.DrawText(s.RamSpeedText, x, cy - 2, bigSize, Painter.Br(_k.Text), FontWeights.Bold, _k.Num);
-            p.DrawTextRight(s.RamConfigText, right, bottom - 12, 9.2, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", card.Width - 2 * pad);
-        }
+        finally { p.ClearClip(); }
     }
 
     // ---------- FPS ----------
-    private void DrawFps(Painter p, Rect card, SensorSnapshot s, AppSettings cfg)
+    private void DrawFps(Painter p, Rect c, SensorSnapshot s, AppSettings cfg)
     {
-        double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.11, 6, 11);
-        var accent = accent_green;
-        StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), true);
-        double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
-        double cy = card.Y + topPad + 25;
-        BadgeLabel(p, card, s, cfg, pad, accent, "FPS", Loc.T("FPS в игре"));
-        double avail = Math.Max(8, bottom - cy);
-        double bigSize = Math.Clamp(avail * 0.68, 20, 31);
-        string val = s.FpsOk ? Fmt.N(Math.Round(s.Fps)) : "—";
-        double numW = p.DrawText(val, x, cy - 2, bigSize, Painter.Br(s.FpsOk ? _k.Text : _k.Dim), FontWeights.Bold, _k.Num);
-        if (s.FpsOk)
+        Color accent = _k.Tone(3);
+        CardBg(p, c, accent);
+        try
         {
-            // Единица стоит на базовой линии числа, чтобы не касаться строки с 1% low под ним.
-            double unitSize = Math.Clamp(bigSize * 0.34, 8.4, 10.8);
-            double baseline = p.MakeText(val, bigSize, Painter.Br(_k.Text), FontWeights.Bold, _k.Num).Baseline
-                - p.MakeText("FPS", unitSize, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI").Baseline;
-            p.DrawText("FPS", x + numW + 5, cy - 2 + baseline, unitSize, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI");
-            // Показываем живой 1% low, фреймтайм и вердикт ботлнека (GPU/CPU) прямо в карточке FPS.
-            var subParts = new List<string>();
-            if (s.Low1Fps.HasValue) subParts.Add($"1% {Fmt.N(Math.Round(s.Low1Fps.Value))}");
-            if (s.FrametimeMs.HasValue) subParts.Add(Loc.Format("{0} мс", Fmt.N(s.FrametimeMs.Value, "0.0")));
-            if (!string.IsNullOrEmpty(s.BottleneckLabel)) subParts.Add(Loc.T(s.BottleneckLabel));
-            if (subParts.Count > 0 && bottom - (cy + bigSize) >= 12)
-                p.DrawText(string.Join(" · ", subParts), x, bottom - 11.5, 7.8, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", card.Width - 2 * pad);
+            string pill = s.FpsOk ? s.FpsLabel : Loc.T(s.FpsStatus);
+            Head(p, c, accent, Loc.T("Кадры в секунду"), pill, pill: true, icon: s.FpsOk ? s.FpsAppIcon : null, modelColor: s.FpsOk ? null : _k.Muted);
+            double x = c.X + 12, right = c.Right - 12, bigY = c.Y + 25;
+            string val = s.FpsOk ? Fmt.N(s.Fps) : "—";
+            Big(p, x, bigY, val, "FPS", 33, Ink, 11.5, 20.5);
+
+            if (s.FpsOk)
+                DrawFrameBars(p, right, bigY + 6, s, accent);
+
+            var parts = new List<string>();
+            if (s.FpsOk && s.Low1Fps.HasValue) parts.Add("1% low " + Fmt.N(Math.Round(s.Low1Fps.Value)));
+            if (s.FpsOk && s.FrametimeMs.HasValue) parts.Add(Loc.Format("кадр {0:0.0} мс", s.FrametimeMs.Value));
+            string rightText = s.FpsOk && s.GpuBusyMs.HasValue ? Loc.Format("GPU занят {0:0.0} мс", s.GpuBusyMs.Value) : "";
+            if (parts.Count > 0 || rightText.Length > 0)
+            {
+                double footTop = c.Bottom - 20;
+                Rule(p, x, right, c.Bottom - 25);
+                if (parts.Count > 0)
+                    p.DrawText(string.Join(" · ", parts), x, footTop + 1, 9.2, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI", right - x - 92);
+                if (rightText.Length > 0)
+                    p.DrawTextRight(rightText, right, footTop + 0.5, 9.4, Painter.Br(Ink2), FontWeights.Medium, "Segoe UI", 110);
+            }
         }
-        double innerW = card.Width - 2 * pad;
-        double largest = Math.Min(180, innerW - numW - (s.FpsOk ? 44 : 12));
-        if (largest >= 64)
+        finally { p.ClearClip(); }
+    }
+
+    private void DrawFrameBars(Painter p, double right, double bigTop, SensorSnapshot s, Color accent)
+    {
+        var hist = s.FrametimeHistory;
+        if (hist.Length == 0) return;
+        int n = Math.Min(12, hist.Length);
+        int startIdx = hist.Length - n;
+        double min = double.MaxValue, max = double.MinValue;
+        for (int i = 0; i < n; i++)
         {
-            string? label = s.FpsOk ? s.FpsLabel : Loc.T(s.FpsStatus);
-            if (string.IsNullOrWhiteSpace(label)) label = s.FpsStatus;
-            var acc = s.FpsOk ? accent : _k.Dim;
-            double by = cy + avail / 2 + 1;
-            p.DrawCaptionBadge(label, right - largest / 2, by, largest >= 120 ? 9.1 : 8.3, acc, _k.Light,
-                FontWeights.SemiBold, "Segoe UI", s.FpsOk ? s.FpsAppIcon : null, largest, Math.Clamp(card.Height * 0.20, 18, 22));
+            double v = hist[startIdx + i];
+            if (v <= 0) v = 1;
+            min = Math.Min(min, v);
+            max = Math.Max(max, v);
+        }
+        if (max - min < 0.01) { min = 0; max = 1; }
+        double totalW = n * 3 + (n - 1) * 3.2;
+        double bx = right - totalW;
+        double bottom = bigTop + 25;
+        for (int i = 0; i < n; i++)
+        {
+            double v = hist[startIdx + i];
+            if (v <= 0) v = 1;
+            double t = (v - min) / (max - min);
+            double h = 4 + Math.Clamp(t, 0, 1) * 21;
+            p.RoundRect(Painter.Br(StudioDraw.A(accent, _k.Light ? (byte)140 : (byte)165)), null, 0, bx, bottom - h, 3, h, 2);
+            bx += 6.2;
         }
     }
 
-    // ---------- Storage ----------
-    private void DrawStorage(Painter p, Rect card, SensorSnapshot s, AppSettings cfg, int bits)
+    // ---------- Накопители ----------
+    private void DrawStorage(Painter p, Rect c, SensorSnapshot s, AppSettings cfg, int bits)
     {
-        bool showTemp = (bits & 1) != 0, showLoad = (bits & 2) != 0;
-        double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.105, 6, 11);
-        var accent = accent_indigo;
-        StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), true);
-        var disks = s.Disks.Where(d => cfg.IsDiskVisible(d.Index)).ToList();
-        double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
-        bool condensed = card.Height < 86;
-        double cy;
-        if (condensed)
+        bool sTemp = (bits & 1) != 0, sLoad = (bits & 2) != 0;
+        Color accent = _k.Tone(4);
+        CardBg(p, c, accent);
+        try
         {
-            // В сжатой карточке оставляем тонкий заголовок без плашки — строки дисков получают всё место.
-            p.DrawText("SSD", x, card.Y + topPad - 1, 8.2, Painter.Br(Painter.Mix(accent, _k.Light ? Colors.Black : Colors.White, _k.Light ? 0.1 : 0.25)), FontWeights.Bold, "Segoe UI");
-            if (card.Width > 190) p.DrawTextRight(string.Join("  ·  ", disks.Select(d => string.IsNullOrWhiteSpace(d.Letter) ? d.ShortModel : d.Letter)), right, card.Y + topPad - 1, 8.0, Painter.Br(_k.Dim), FontWeights.SemiBold, "Bahnschrift", card.Width * 0.55);
-            cy = card.Y + topPad + 13;
-        }
-        else
-        {
-            BadgeLabel(p, card, s, cfg, pad, accent, "SSD", Loc.T("Накопители"));
-            cy = card.Y + topPad + 25;
-        }
-        if (disks.Count == 0)
-        {
-            p.DrawTextCenteredIn(Loc.T("Нет данных о накопителях"), (x + right) / 2, (cy + bottom) / 2, 9.2, Painter.Br(_k.Dim), FontWeights.Regular, "Segoe UI", card.Width - 2 * pad);
-            return;
-        }
-        double rowH = Math.Max(8, (bottom - cy) / disks.Count);
-        Color[] palette = { accent, _k.Accent2, accent_teal, _k.Warn };
-        bool showBar = !condensed && card.Width >= 240 && showLoad;
-        for (int i = 0; i < disks.Count; i++)
-        {
-            var d = disks[i];
-            double ry = cy + i * rowH;
-            double cyRow = ry + rowH / 2;
-            var col = palette[i % palette.Length];
-            double tile = Math.Clamp(rowH - 4, 13, 19);
-            if (tile < 13.5) tile = 13.5;
-            double tileY = cyRow - tile / 2;
-            var grad = StudioDraw.Gradient(Painter.Mix(col, Colors.White, 0.05), Painter.Mix(col, _k.Accent2, 0.32), 45);
-            p.RoundRect(grad, null, 0, x, tileY, tile, tile, tile * 0.30);
-            string letter = string.IsNullOrWhiteSpace(d.Letter) ? (i + 1).ToString(CultureInfo.InvariantCulture) : d.Letter.Trim().TrimEnd(':');
-            if (letter.Length > 1) letter = letter[..1];
-            p.DrawTextCenteredIn(letter, x + tile / 2, cyRow, Math.Clamp(tile * 0.50, 6.4, 8.6), Painter.Br(Colors.White), FontWeights.Bold, "Segoe UI");
-
-            double fs = Math.Clamp(rowH * 0.40, 7.0, 9.3);
-            double ty = cyRow - fs * 0.66;
-            double tempReserve = showTemp ? Math.Clamp(card.Width * 0.125, 30, 40) : 0;
-            double loadReserve = showLoad ? Math.Clamp(card.Width * 0.085, 24, 32) : 0;
-            double barReserve = showBar ? Math.Clamp(card.Width * 0.14, 30, 48) : 0;
-            double modelX = x + tile + 7;
-            double modelRight = right - tempReserve - loadReserve - (loadReserve > 0 ? 7 : 0) - barReserve - (barReserve > 0 ? 7 : 0);
-            string model = string.IsNullOrWhiteSpace(d.Model) ? d.ShortModel : d.Model;
-            p.DrawText(model, modelX, ty, fs, Painter.Br(_k.Text), FontWeights.SemiBold, "Segoe UI", Math.Max(8, modelRight - modelX));
-
-            double cursor = right;
-            if (showTemp)
+            Head(p, c, accent, Loc.T("Накопители"), "");
+            var disks = s.Disks.Where(d => cfg.IsDiskVisible(d.Index)).Take(6).ToList();
+            double x = c.X + 12, right = c.Right - 12;
+            if (disks.Count == 0)
             {
-                string tv = d.TempC.HasValue ? TempText(d.TempC.Value) : Loc.T("н/д");
-                Color tc = d.TempC.HasValue ? Painter.TempColor(d.TempC.Value) : _k.Dim;
-                p.DrawTextRight(tv, right, ty, fs, Painter.Br(tc), FontWeights.SemiBold, "Bahnschrift", tempReserve);
-                cursor -= tempReserve + 4;
+                p.DrawText(Loc.T("Накопители не найдены"), x, c.Y + 34, 10, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI", right - x);
+                return;
             }
-            if (showLoad)
+            double rowY = c.Y + 27;
+            double rowH = Math.Min(22, Math.Max(12, (c.Bottom - 9 - rowY - 5 * (disks.Count - 1)) / disks.Count));
+            double gapY = disks.Count > 1 ? Math.Min(5, Math.Max(2, (c.Bottom - 9 - rowY - rowH * disks.Count) / (disks.Count - 1))) : 0;
+            foreach (var d in disks)
             {
-                string lv = d.ActivityPercent.HasValue ? Fmt.N(Math.Round(d.ActivityPercent.Value)) + "%" : "—";
-                bool hot = d.ActivityPercent.HasValue && d.ActivityPercent.Value >= 85;
-                p.DrawTextRight(lv, cursor, ty, fs, Painter.Br(hot ? _k.Warn : _k.Text), FontWeights.SemiBold, "Bahnschrift", loadReserve);
-                double valueLeft = cursor - loadReserve;
-                if (showBar)
+                double tile = Math.Min(22, rowH);
+                string letter = !string.IsNullOrEmpty(d.Letter) ? d.Letter : !string.IsNullOrEmpty(d.Letters) ? d.Letters[..1] : (d.Index + 1).ToString();
+                p.RoundRect(Painter.Br(StudioDraw.A(accent, 27)), Painter.Br(StudioDraw.A(accent, 60)), 1, x, rowY + (rowH - tile) / 2, tile, tile, 7);
+                p.DrawTextCenteredIn(letter, x + tile / 2, rowY + (rowH - tile) / 2 + tile / 2 - 0.2, 10, Painter.Br(_k.Light ? Painter.Mix(accent, Colors.Black, 0.25) : accent), FontWeights.SemiBold, _k.Num, tile - 4);
+
+                double mainL = x + tile + 8, mainR = right - (sTemp ? 30 : 0);
+                string name = !string.IsNullOrWhiteSpace(d.ShortModel) ? d.ShortModel : d.Model;
+                double nameMax = Math.Max(20, mainR - mainL - (sLoad ? 42 : 0));
+                p.DrawText(name, mainL, rowY + 1.2, 10, Painter.Br(Ink2), FontWeights.Normal, "Segoe UI", nameMax);
+
+                if (sLoad)
                 {
-                    double bw = barReserve - 5;
-                    double bx = valueLeft - 6 - bw;
-                    double fr = d.ActivityPercent.HasValue ? d.ActivityPercent.Value / 100.0 : 0;
-                    StudioDraw.Bar(p, bx, cyRow - 2.2, bw, 4.4, fr, accent_teal, _k.Accent2, StudioDraw.A(_k.Text, (byte)(_k.Light ? 22 : 26)));
-                    if (fr > 0)
-                        p.Dc.DrawEllipse(Painter.Br(Painter.Mix(col, Colors.White, _k.Light ? 0.0 : 0.25)), null, new Point(bx + bw * Math.Clamp(fr, 0, 1), cyRow), 2.3, 2.3);
+                    double act = d.ActivityPercent ?? 0;
+                    string ap = d.ActivityPercent.HasValue ? Fmt.N(act) + "%" : "—";
+                    p.DrawTextRight(ap, mainR, rowY - 0.2, 10, Painter.Br(Ink), FontWeights.Medium, _k.Num, 40);
+                    double barW = mainR - mainL;
+                    if (barW > 8)
+                    {
+                        StudioDraw.Bar(p, mainL, rowY + rowH - 5, barW, 3, Math.Clamp(act / 100.0, 0, 1),
+                            StudioDraw.A(Copper, 165), accent, Track);
+                    }
                 }
+                if (sTemp)
+                {
+                    string t = d.TempC.HasValue ? Fmt.N(d.TempC.Value) + "°" : "—";
+                    Color tc = d.TempC.HasValue ? _k.Good : _k.Dim;
+                    p.DrawTextRight(t, right, rowY + 1.2, 10, Painter.Br(tc), FontWeights.SemiBold, _k.Num, 30);
+                }
+                rowY += rowH + gapY;
             }
         }
+        finally { p.ClearClip(); }
     }
 
-    // ---------- Board ----------
-    private void DrawBoard(Painter p, Rect card, SensorSnapshot s, AppSettings cfg)
+    // ---------- Материнская плата ----------
+    private void DrawBoard(Painter p, Rect c, SensorSnapshot s, AppSettings cfg)
     {
-        double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.11, 6, 11);
-        var accent = accent_pink;
-        StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), true);
-        double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
-        double cy = card.Y + topPad + 25;
-        BadgeLabel(p, card, s, cfg, pad, accent, "MB", Loc.T("Материнская плата"));
-        double avail = Math.Max(8, bottom - cy);
-        bool ok = s.BoardTempC.HasValue;
-        double bigSize = Math.Clamp(avail * 0.69, 19, 25);
-        p.DrawText(ok ? TempText(s.BoardTempC!.Value) : Loc.T("н/д"), x, cy - 1, bigSize, Painter.Br(ok ? Painter.TempColor(s.BoardTempC!.Value) : _k.Dim), ok ? FontWeights.Bold : FontWeights.SemiBold, ok ? _k.Num : "Segoe UI");
-        string status = ok ? Loc.T("Датчик материнской платы") : Loc.T(s.BoardStatus);
-        p.DrawTextRight(status, right, cy + Math.Max(5, avail * 0.40), 8.4, Painter.Br(_k.Muted), FontWeights.Regular, "Segoe UI", card.Width * 0.56);
+        Color accent = _k.Tone(5);
+        CardBg(p, c, accent);
+        try
+        {
+            Head(p, c, accent, Loc.T("Материнская плата"), Loc.T("датчик платы"));
+            double x = c.X + 12, right = c.Right - 12, bigY = c.Y + 25;
+            double vw = Big(p, x, bigY, s.BoardTempC.HasValue ? Fmt.N(s.BoardTempC.Value) : "—",
+                s.BoardTempC.HasValue ? "°C" : "", 26, Copper, 11, 16.5);
+            if (s.BoardTempC.HasValue)
+            {
+                string txt = Loc.T("Норма").ToUpper(Loc.Culture);
+                var tf = p.MakeText(txt, 9, Painter.Br(_k.Good), FontWeights.SemiBold, "Segoe UI");
+                double pw = Math.Min(96, tf.Width + 28), ph = 17;
+                double px = Math.Max(x + vw + 8, right - pw), py = bigY + 5;
+                p.RoundRect(Painter.Br(StudioDraw.A(_k.Good, _k.Light ? (byte)24 : (byte)22)),
+                    Painter.Br(StudioDraw.A(_k.Good, _k.Light ? (byte)85 : (byte)54)), 1, px, py, pw, ph, ph / 2);
+                double ix = px + 8, iy = py + ph / 2;
+                var cp = Painter.Stroke(Painter.Br(_k.Good), 1.25);
+                p.Dc.DrawLine(cp, new Point(ix, iy), new Point(ix + 2.8, iy + 2.8));
+                p.Dc.DrawLine(cp, new Point(ix + 2.8, iy + 2.8), new Point(ix + 7.2, iy - 2.8));
+                p.DrawText(txt, ix + 11, py + 4.1, 9, Painter.Br(_k.Good), FontWeights.SemiBold, "Segoe UI", Math.Max(8, pw - 23));
+            }
+        }
+        finally { p.ClearClip(); }
     }
 
-    // ---------- Network & Ping ----------
-    private void DrawNetwork(Painter p, Rect card, SensorSnapshot s, AppSettings cfg, int bits)
+    // ---------- Сеть и пинг ----------
+    private void DrawNetwork(Painter p, Rect c, SensorSnapshot s, AppSettings cfg, int bits)
     {
-        bool showNet = (bits & 1) != 0, showPing = (bits & 2) != 0;
-        double pad = _k.Horizon ? 13 : 14, topPad = Math.Clamp(card.Height * 0.11, 6, 11);
-        var accent = _k.NetAccent();
-        StudioDraw.Card(p, _k, card.X, card.Y, card.Width, card.Height, accent, Math.Min(_k.CardRadius, card.Width * 0.14), false);
-        double x = card.X + pad, right = card.Right - pad, bottom = card.Bottom - topPad;
-        double cy = card.Y + topPad + 25;
-        string title = !string.IsNullOrWhiteSpace(s.NetAdapterName) ? s.NetAdapterName : Loc.T("Сеть и пинг");
-        BadgeLabel(p, card, s, cfg, pad, accent, "NET", title);
-        double avail = Math.Max(8, bottom - cy);
-        double bigSize = Math.Clamp(avail * 0.56, 15, 22);
-        double uploadW = 0;
-        if (showNet)
+        bool nNet = (bits & 1) != 0, nPing = (bits & 2) != 0;
+        Color accent = _k.NetAccent();
+        CardBg(p, c, accent);
+        try
         {
-            string dl = s.NetOk ? $"↓ {Fmt.N(s.NetDownMbps, s.NetDownMbps >= 100 ? "0" : "0.0")}" : "↓ —";
-            string ul = "↑ " + (s.NetOk ? Loc.Format("{0} Мбит/с", Fmt.N(s.NetUpMbps, s.NetUpMbps >= 100 ? "0" : "0.0")) : "—");
-            p.DrawText(dl, x, cy, bigSize, Painter.Br(s.NetOk ? _k.Text : _k.Dim), FontWeights.Bold, _k.Num);
-            uploadW = p.DrawText(ul, x, cy + bigSize * 1.15, Math.Clamp(bigSize * 0.56, 9, 12), Painter.Br(_k.Muted), FontWeights.SemiBold, _k.Num, right - x);
-        }
-        if (showPing)
-        {
-            string pVal = s.PingOk && s.PingMs.HasValue ? Loc.Format("{0} мс", Fmt.N(Math.Round(s.PingMs.Value))) : "—";
-            string quality = Loc.Format("±{0} мс · потери {1}%", Fmt.N(s.JitterMs ?? 0, "0.0"), Fmt.N(s.PacketLossPercent, "0.#"));
-            Color pCol = !s.PingOk || !s.PingMs.HasValue ? _k.Dim
-                : s.PacketLossPercent >= 3 || s.PingMs.Value >= 120 ? _k.Bad
-                : s.PacketLossPercent > 0 || s.PingMs.Value >= 65 ? _k.Warn : _k.Good;
-            if (showNet)
+            string title = nNet && nPing ? Loc.T("Сеть") + " · " + Loc.T("Пинг") : nNet ? Loc.T("Сеть") : Loc.T("Пинг");
+            string model = nNet
+                ? (s.NetOk ? (string.IsNullOrWhiteSpace(s.NetAdapterName) ? Loc.T("Подключено") : s.NetAdapterName) : Loc.T("Нет сети"))
+                : "";
+            Color modelColor = nNet && s.NetOk ? Painter.Mix(_k.Good, Ink, 0.35) : (nNet ? _k.Muted : ModelColor);
+            Head(p, c, accent, title, model, dot: nNet && s.NetOk, modelColor: modelColor);
+
+            double x = c.X + 12, right = c.Right - 12, top = c.Y + 25;
+            if (nNet)
             {
-                p.DrawTextRight(pVal, right, cy, bigSize, Painter.Br(pCol), FontWeights.Bold, _k.Num);
-                string sub = s.PingOk ? quality : s.PingHost;
-                p.DrawTextRight(sub, right, cy + bigSize * 1.15, Math.Clamp(bigSize * 0.50, 8.2, 10.5), Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", Math.Max(20, right - x - uploadW - 10));
+                Arrow(p, x + 4.2, top + 4, top + 15, true, accent);
+                string down = s.NetOk ? Fmt.N(s.NetDownMbps, "0.0") : "—";
+                Big(p, x + 13.5, top, down, Loc.T("Мбит/с"), 25, Ink, 9.4, 16.5);
+
+                double upTop = top + 27.5;
+                Arrow(p, x + 4.2, upTop + 2, upTop + 12, false, _k.Muted);
+                string up = s.NetOk ? Fmt.N(s.NetUpMbps, "0.0") : "—";
+                double uw = p.DrawText(up, x + 13.5, upTop, 13, Painter.Br(Ink2), FontWeights.Medium, _k.Num);
+                p.DrawText(Loc.T("Мбит/с"), x + 13.5 + uw + 3, upTop + 4.2, 9.0, Painter.Br(_k.Muted), FontWeights.Medium, "Segoe UI");
             }
-            else
+
+            if (nPing)
             {
-                p.DrawText(pVal, x, cy, bigSize, Painter.Br(pCol), FontWeights.Bold, _k.Num);
-                string sub = s.PingOk ? s.PingHost + " · " + quality : s.PingHost;
-                p.DrawTextRight(sub, right, cy + Math.Max(4, avail * 0.35), 8.6, Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", card.Width * 0.62);
+                bool pingOk = s.PingOk && s.PingMs.HasValue;
+                string ping = pingOk ? Fmt.N(Math.Round(s.PingMs!.Value)) : "—";
+                Color pc = pingOk ? accent : _k.Dim;
+                if (nNet)
+                {
+                    p.DrawTextRight(Loc.T("Пинг"), right, top + 1.0, 9, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI", 58);
+                    var vf = p.MakeText(ping, 21, Painter.Br(pc), _k.NumWeight, _k.Num);
+                    var uf = p.MakeText(Loc.T("мс"), 9.5, Painter.Br(UnitColor), FontWeights.Medium, "Segoe UI");
+                    double total = vf.Width + (pingOk ? 2 + uf.Width : 0);
+                    double px = right - total;
+                    p.DrawText(ping, px, top + 11, 21, Painter.Br(pc), _k.NumWeight, _k.Num);
+                    if (pingOk) p.DrawText(Loc.T("мс"), px + vf.Width + 2, top + 23.5, 9.5, Painter.Br(UnitColor), FontWeights.Medium, "Segoe UI");
+                }
+                else
+                {
+                    Big(p, x, top, ping, pingOk ? Loc.T("мс") : "", 25, pc, 9.6, 16.5);
+                }
+
+                double footTop = c.Bottom - 20;
+                Rule(p, x, right, c.Bottom - 25);
+                string jitter = s.JitterMs.HasValue ? "±" + Fmt.N(s.JitterMs.Value, "0.0") + " " + Loc.T("мс") : "—";
+                p.DrawText(jitter, x, footTop + 1, 9.2, Painter.Br(_k.Muted), FontWeights.Normal, "Segoe UI", (right - x) * 0.5);
+                string loss = Loc.T("потери") + " " + Fmt.N(s.PacketLossPercent, "0.#") + "%";
+                p.DrawTextRight(loss, right, footTop + 1, 9.2, Painter.Br(Ink2), FontWeights.Normal, "Segoe UI", (right - x) * 0.5);
             }
         }
+        finally { p.ClearClip(); }
     }
 }

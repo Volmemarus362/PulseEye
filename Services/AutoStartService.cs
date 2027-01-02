@@ -311,6 +311,9 @@ public static class AutoStartService
         catch { }
     }
 
+    /// <summary>Запись в autostart.log из других частей программы (установщик, переключатель).</summary>
+    internal static void Log(string message) => TryLog(message);
+
     private static string Describe(Exception ex)
     {
         var parts = new List<string>();

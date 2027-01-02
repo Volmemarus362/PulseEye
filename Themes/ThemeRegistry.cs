@@ -89,14 +89,14 @@ public static class ThemeRegistry
             Name = "Ember",
             Description = "Тёмный янтарь · тёплый закат",
             Light = false, Glow = true,
-            BgTop = Painter.Col(11, 12, 16), BgBottom = Painter.Col(7, 8, 11), Border = Painter.Col(255, 177, 92, 68),
-            Card = Painter.Col(20, 22, 27, 244), CardBorder = Painter.Col(255, 177, 92, 44),
+            BgTop = Painter.Col(17, 18, 23), BgBottom = Painter.Col(8, 9, 12), Border = Painter.Col(255, 177, 92, 56),
+            Card = Painter.Col(20, 22, 27, 244), CardBorder = Painter.Col(255, 255, 255, 17),
             Chip = Painter.Col(255, 177, 92, 28),
             Accent = Painter.Col(255, 177, 92), Accent2 = Painter.Col(255, 139, 77),
             Text = Painter.Col(244, 239, 231), Muted = Painter.Col(143, 136, 124), Dim = Painter.Col(119, 115, 108),
             Good = Painter.Col(126, 217, 160), Warn = Painter.Col(255, 177, 92), Bad = Painter.Col(255, 126, 112),
-            Radius = 16, CardRadius = 12, NumFont = "Bahnschrift",
-            HeaderTitle = "PulseEye", HeaderSubtitle = "EMBER",
+            Radius = 23, CardRadius = 13, NumFont = "Bahnschrift",
+            HeaderTitle = "PulseEye", HeaderSubtitle = "EMBER · ВИДЖЕТЫ",
         }),
     };
 

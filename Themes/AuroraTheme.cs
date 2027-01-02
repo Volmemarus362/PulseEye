@@ -231,7 +231,7 @@ public sealed class AuroraTheme : WidgetTheme
                 break;
             case TileKind.CpuLoad:
                 Label("Загрузка CPU");
-                Ring(p, x + w / 2, y + 49, 20.5, 5, s.CpuLoad / 100.0, Sky, $"{Fmt.N(s.CpuLoad)}%", ink);
+                Ring(p, x + w / 2, y + 49, 20.5, 5, s.CpuLoadOk ? s.CpuLoad / 100.0 : 0, Sky, s.CpuLoadOk ? $"{Fmt.N(s.CpuLoad)}%" : "—", s.CpuLoadOk ? ink : dim);
                 break;
             case TileKind.CpuTemp:
                 Label("Темп. CPU");
@@ -244,7 +244,7 @@ public sealed class AuroraTheme : WidgetTheme
                 break;
             case TileKind.RamUsage:
                 Label("Занято ОЗУ");
-                Ring(p, x + w / 2, y + 49, 20.5, 5, s.RamLoadPercent / 100.0, Violet, $"{Fmt.N(s.RamLoadPercent)}%", ink);
+                Ring(p, x + w / 2, y + 49, 20.5, 5, s.RamTotalGb > 0 ? s.RamLoadPercent / 100.0 : 0, Violet, s.RamTotalGb > 0 ? $"{Fmt.N(s.RamLoadPercent)}%" : "—", s.RamTotalGb > 0 ? ink : dim);
                 break;
             case TileKind.GpuTemp:
                 Label("Температура GPU");
@@ -345,8 +345,14 @@ public sealed class AuroraTheme : WidgetTheme
         if (t.Kind == TileKind.CpuCores)
         {
             p.DrawText(Up("Загрузка по ядрам"), t.X + 12, t.Y + 10, 8.2, Painter.Br(Painter.WithAlpha(Muted, 215)), FontWeights.SemiBold, "Segoe UI");
+            if (s.CpuCores.Length == 0)
+            {
+                p.DrawText("—", t.X + 12, t.Y + 30, 20, dim, FontWeights.SemiBold, "Bahnschrift");
+                p.DrawText("нет данных", t.X + 12, t.Y + 58, 8.3, muted, FontWeights.Medium, "Segoe UI");
+                return;
+            }
             p.DrawTextRight(Loc.Format("{0} ПОТОКОВ", s.CpuCores.Length), t.X + t.W - 12, t.Y + 10, 8.0, Painter.Br(Painter.WithAlpha(Dim, 240)), FontWeights.SemiBold, "Segoe UI");
-            int n = s.CpuCores.Length > 0 ? s.CpuCores.Length : 16;
+            int n = s.CpuCores.Length;
             const int cols = 8;
             double inner = t.W - 24;
             double cellW = inner / cols;

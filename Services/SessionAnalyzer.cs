@@ -59,7 +59,9 @@ public sealed record SessionEnvironmentSample
         {
             Timestamp = at ?? DateTime.Now,
             AppName = snapshot.FpsOk && !string.IsNullOrWhiteSpace(snapshot.FpsLabel) ? snapshot.FpsLabel : null,
-            CpuLoadPercent = Finite(snapshot.CpuLoad),
+            CpuLoadPercent = snapshot.CpuLoadOk ? Finite(snapshot.CpuLoad) : null,
+            ThrottleReasons = snapshot.GpuOk && (snapshot.GpuThrottleThermal || snapshot.GpuThrottlePower || snapshot.GpuThrottleReliability)
+                ? snapshot.GpuThrottleText : null,
             CpuTempC = Positive(snapshot.CpuTempC),
             GpuLoadPercent = gpu ? Finite(snapshot.GpuLoad) : null,
             GpuTempC = gpu ? Positive(snapshot.GpuTemp) : null,
@@ -67,7 +69,7 @@ public sealed record SessionEnvironmentSample
             GpuPowerW = gpu ? Finite(snapshot.GpuPowerW) : null,
             GpuFanPercent = gpu ? Finite(snapshot.GpuFanPercent) : null,
             VramUsagePercent = vramPct,
-            GpuBusyMs = Positive(snapshot.GpuBusyMs),
+            GpuBusyMs = snapshot.FpsRepeated ? null : Positive(snapshot.GpuBusyMs),
             FrametimeMs = Positive(snapshot.FrametimeMs),
             WorstFrameMs = Positive(snapshot.WorstFrameMs),
             StutterCountDelta = Math.Max(0, snapshot.StutterCountDelta),
@@ -107,6 +109,7 @@ public sealed record ThrottleReasonStat
 /// <summary>Итоговый отчёт сессии. StartUtc/EndUtc — UTC; StartLocal/EndLocal вычисляются.</summary>
 public sealed class SessionReport
 {
+    public bool RecognizedAtCapture { get; set; }
     public string Id { get; set; } = "";
     public string AppName { get; set; } = "";
     public DateTime StartUtc { get; set; }
@@ -159,6 +162,14 @@ public sealed class SessionReport
 
     public int ThrottleEvents { get; set; }
     public double ThrottleSeconds { get; set; }
+    /// <summary>
+    /// Доля времени сессии под троттлингом, проценты 0..100. Считается из сохранённых
+    /// ThrottleSeconds и DurationSeconds; null — длительность сессии неизвестна (ноль).
+    /// </summary>
+    [JsonIgnore]
+    public double? ThrottleTimeSharePercent => DurationSeconds > 0
+        ? Math.Clamp(ThrottleSeconds > 0 ? ThrottleSeconds * 100.0 / DurationSeconds : 0, 0, 100)
+        : null;
     public List<ThrottleReasonStat> ThrottleReasons { get; set; } = new();
     public List<SessionSecondSample> Seconds { get; set; } = new();
 }
@@ -184,7 +195,6 @@ public sealed class SessionAnalyzer
     /// <summary>Пауза между замерами, которая ещё считается непрерывным троттлингом (самый редкий опрос — раз в 2 с).</summary>
     private const double MaxThrottleStepSeconds = 2.5;
 
-    private const int MaxRetainedObservations = 200_000;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -237,12 +247,11 @@ public sealed class SessionAnalyzer
         public long FrameCount;
         public double TotalFrameMs;
         public double MaxFrameMs;
-        public double[] FrameRing = Array.Empty<double>();
-        public int FrameHead;
-        public int FrameStored;
+        // IEEE 754: retain exponent and 12 mantissa bits. Bin spread < 1/4096.
+        public readonly Dictionary<long, (long Count, double Sum)> FrameBins = new();
         public int ObsSamples;
         public double ObsSum;
-        public List<double> ObsValues = new();
+        public readonly Dictionary<long, (long Count, double Sum)> ObsBins = new();
         public Dictionary<long, SecondBucket> Buckets = new();
         public Aggregate GpuTemp = new();
         public Aggregate GpuHotspot = new();
@@ -281,12 +290,13 @@ public sealed class SessionAnalyzer
     private readonly string? _dataDirectory;
     private readonly string? _reportsFilePath;
     private readonly double _throttleSampleSeconds;
-    private readonly int _maxRetainedFrames;
     private ActiveSession? _active;
     /// <summary>Другое приложение, начавшее рисовать кадры, пока прежняя сессия ещё не закрыта. Кадр прежнего его отменяет.</summary>
     private ActiveSession? _next;
     /// <summary>Файл есть, но не прочитан: перед записью его нужно дочитать или отложить копию.</summary>
     private bool _unreadFile;
+    /// <summary>Старый отчёт прочитан, но резервная копия .v1.bak ещё не создана: оригинал не перезаписываем.</summary>
+    private bool _legacyBackupPending;
     private string? _lastError;
     /// <summary>Приложения, которые пользователь снял с отслеживания: их сессии не пишутся и отчёты удаляются.</summary>
     private volatile HashSet<string> _ignored = new(StringComparer.OrdinalIgnoreCase);
@@ -306,7 +316,7 @@ public sealed class SessionAnalyzer
     /// <param name="idleGap">Пауза без кадров, после которой сессия завершается (0.5…60 с), по умолчанию 3 с.</param>
     /// <param name="dataDirectory">Каталог для session-reports.json; null — без записи на диск.</param>
     /// <param name="throttleSampleSeconds">Сколько секунд засчитывается отметке троттлинга, у которой нет предыдущего замера (по умолчанию 1 с).</param>
-    /// <param name="maxRetainedFrames">Кольцо длительностей кадров для 1% low (память ограничена), по умолчанию 1 000 000 кадров.</param>
+    /// <param name="maxRetainedFrames">Сохранён для совместимости. Распределение охватывает всю сессию.</param>
     public SessionAnalyzer(int maxStoredSessions = 20, TimeSpan? idleGap = null, string? dataDirectory = null,
         double throttleSampleSeconds = 1.0, int maxRetainedFrames = 1_000_000)
     {
@@ -322,7 +332,7 @@ public sealed class SessionAnalyzer
         _throttleSampleSeconds = double.IsFinite(throttleSampleSeconds)
             ? Math.Clamp(throttleSampleSeconds, 0.1, 60)
             : 1.0;
-        _maxRetainedFrames = Math.Clamp(maxRetainedFrames, 1000, 5_000_000);
+        _ = maxRetainedFrames; // API compatibility
 
         if (!string.IsNullOrWhiteSpace(dataDirectory))
         {
@@ -348,17 +358,9 @@ public sealed class SessionAnalyzer
             s.FrameCount++;
             s.TotalFrameMs += frameTimeMs;
             if (frameTimeMs > s.MaxFrameMs) s.MaxFrameMs = frameTimeMs;
-            if (s.FrameStored == s.FrameRing.Length && s.FrameStored < _maxRetainedFrames)
-                Array.Resize(ref s.FrameRing, Math.Min(_maxRetainedFrames, Math.Max(4096, s.FrameStored * 2)));
-            if (s.FrameStored < s.FrameRing.Length)
-            {
-                s.FrameRing[s.FrameStored++] = frameTimeMs;
-            }
-            else
-            {
-                s.FrameRing[s.FrameHead] = frameTimeMs;
-                s.FrameHead = (s.FrameHead + 1) % s.FrameRing.Length;
-            }
+            long bin = BitConverter.DoubleToInt64Bits(frameTimeMs) >> 40;
+            var binStats = s.FrameBins.GetValueOrDefault(bin);
+            s.FrameBins[bin] = (binStats.Count + 1, binStats.Sum + frameTimeMs);
             if (ts > s.EndUtc) s.EndUtc = ts;
 
             var bucket = GetBucketUnsafe(s, ts);
@@ -386,7 +388,9 @@ public sealed class SessionAnalyzer
             var s = SessionForFrameUnsafe(app, ts, ts, out completed);
             s.ObsSamples++;
             s.ObsSum += fps;
-            if (s.ObsValues.Count < MaxRetainedObservations) s.ObsValues.Add(fps);
+            long bin = BitConverter.DoubleToInt64Bits(fps) >> 40;
+            var binStats = s.ObsBins.GetValueOrDefault(bin);
+            s.ObsBins[bin] = (binStats.Count + 1, binStats.Sum + fps);
             if (ts > s.EndUtc) s.EndUtc = ts;
 
             var bucket = GetBucketUnsafe(s, ts);
@@ -495,6 +499,7 @@ public sealed class SessionAnalyzer
         {
             _reports.Clear();
             _unreadFile = false;
+            _legacyBackupPending = false; // пользователь сам очищает отчёты — резервная копия старого формата не нужна
             SaveReportsUnsafe();
         }
     }
@@ -581,6 +586,7 @@ public sealed class SessionAnalyzer
     {
         var report = new SessionReport
         {
+            RecognizedAtCapture = true,
             Id = s.Id,
             AppName = s.AppName,
             StartUtc = DateTime.SpecifyKind(s.StartUtc, DateTimeKind.Utc),
@@ -630,7 +636,7 @@ public sealed class SessionAnalyzer
             report.WorstFrameMs = Math.Max(s.MaxFrameMs, s.MaxWorstFrameEnvMs);
             report.Low1Fps = LowFromFramesUnsafe(s, 0.01);
             // 0,1% low осмысленно, когда таких кадров набирается хотя бы несколько.
-            report.Low01Fps = s.FrameStored >= 3000 ? LowFromFramesUnsafe(s, 0.001) : null;
+            report.Low01Fps = s.FrameCount >= 3000 ? LowFromFramesUnsafe(s, 0.001) : null;
             // На краях сессии в секунду попадает лишь несколько кадров: по обрывку секунды минимум не считаем.
             var fpsBuckets = s.Buckets.Values.Where(b => b.TotalFrameMs >= 500).Select(b => b.Frames * 1000.0 / b.TotalFrameMs).ToList();
             report.MinFps = fpsBuckets.Count > 0 ? fpsBuckets.Min() : report.AvgFps;
@@ -641,7 +647,7 @@ public sealed class SessionAnalyzer
             report.MeanFrameMs = null;
             report.AvgFps = s.ObsSum / s.ObsSamples;
             report.WorstFrameMs = s.MaxWorstFrameEnvMs > 0 ? Math.Round(s.MaxWorstFrameEnvMs, 1) : null;
-            report.Low1Fps = Low1FromObservations(s.ObsValues);
+            report.Low1Fps = TailMean(s.ObsBins.OrderBy(x => x.Key), s.ObsSamples, 0.01);
             var fpsBuckets = s.Buckets.Values.Where(b => b.ObsCount > 0).Select(b => b.ObsSum / b.ObsCount).ToList();
             report.MinFps = fpsBuckets.Count > 0 ? fpsBuckets.Min() : report.AvgFps;
         }
@@ -687,6 +693,7 @@ public sealed class SessionAnalyzer
             if (r.StutterBgProcessCount > 0) causes.Add(new LocText("вместе со скачком фоновых процессов — {0}", r.StutterBgProcessCount));
             if (causes.Count == 0) causes.Add("вероятно, компиляция шейдеров или сам движок игры");
             lines.Add(new LocText("{0}: {1}.", count, LocText.Join(", ", causes)));
+            lines.Add("Совпадения по времени не доказывают причину.");
             if (r.TopStutterCulprits.Count > 0)
                 lines.Add(new LocText("Фоновые процессы во время просадок: {0}.", LocText.Join(" · ", r.TopStutterCulprits)));
         }
@@ -706,29 +713,23 @@ public sealed class SessionAnalyzer
     /// <summary>Средний FPS самых медленных кадров: доля 0,01 — «1% low», 0,001 — «0,1% low».</summary>
     private static double? LowFromFramesUnsafe(ActiveSession s, double share)
     {
-        int n = s.FrameStored;
-        if (n <= 0) return null;
-        var arr = new double[n];
-        Array.Copy(s.FrameRing, arr, n);
-        Array.Sort(arr);
-        int k = Math.Max(1, (int)Math.Ceiling(n * share));
-        if (k > n) k = n;
-        double sum = 0;
-        for (int i = n - k; i < n; i++) sum += arr[i];
-        double avgSlow = sum / k;
-        return avgSlow > 0 ? 1000.0 / avgSlow : null;
+        double slow = TailMean(s.FrameBins.OrderByDescending(x => x.Key), s.FrameCount, share);
+        return slow > 0 ? 1000.0 / slow : null;
     }
 
-    private static double? Low1FromObservations(List<double> values)
+    private static double TailMean(IEnumerable<KeyValuePair<long, (long Count, double Sum)>> bins, long samples, double share)
     {
-        int n = values.Count;
-        if (n <= 0) return null;
-        var arr = values.ToArray();
-        Array.Sort(arr); // по возрастанию FPS: самые низкие — в начале
-        int k = Math.Max(1, (int)Math.Ceiling(n * 0.01));
-        if (k > n) k = n;
+        long k = Math.Max(1L, (long)Math.Ceiling(samples * share));
+        long left = k;
         double sum = 0;
-        for (int i = 0; i < k; i++) sum += arr[i];
+        foreach (var entry in bins)
+        {
+            var (count, total) = entry.Value;
+            long take = Math.Min(count, left);
+            sum += total * ((double)take / count);
+            left -= take;
+            if (left == 0) break;
+        }
         return sum / k;
     }
 
@@ -896,6 +897,7 @@ public sealed class SessionAnalyzer
     private void LoadReportsUnsafe()
     {
         _unreadFile = false;
+        _legacyBackupPending = false;
         if (_reportsFilePath == null || !File.Exists(_reportsFilePath)) return;
         try
         {
@@ -906,7 +908,9 @@ public sealed class SessionAnalyzer
             {
                 r.AppName ??= "";
                 // Старые версии сохраняли в отчёты кадры обоев, браузеров и служб периферии — не показываем этот шум.
-                if (!GameSessionDetector.IsRecognizedGameReport(r.AppName)) continue;
+                if (!GameSessionDetector.AllowedInHistory(r.AppName)) continue;
+                if (stored!.Version == 1) r.RecognizedAtCapture = true;
+                if (!r.RecognizedAtCapture && !GameSessionDetector.IsRecognizedGameReport(r.AppName)) continue;
                 if (_ignored.Contains(NormalizeApp(r.AppName))) continue;
                 r.ThrottleReasons = (r.ThrottleReasons ?? new()).Where(t => t?.Reason != null && t.Reason.Any(char.IsLetter)).ToList();
                 r.Seconds = CompactSeconds((r.Seconds ?? new()).Where(x => x != null).ToList(), MaxStoredPoints);
@@ -917,8 +921,12 @@ public sealed class SessionAnalyzer
                 if (r.EndUtc.Kind != DateTimeKind.Utc) r.EndUtc = DateTime.SpecifyKind(r.EndUtc, DateTimeKind.Utc);
                 loaded.Add(r);
             }
-            _reports.AddRange(loaded);
+            var ids = _reports.Select(x => x.Id).Where(id => !string.IsNullOrEmpty(id)).ToHashSet(StringComparer.Ordinal);
+            _reports.AddRange(loaded.Where(r => string.IsNullOrEmpty(r.Id) || ids.Add(r.Id)));
             TrimReportsUnsafe();
+            // Резервная копия старого формата делается после разбора: её сбой не должен скрывать отчёты.
+            // Пока копия не сохранена, оригинал не перезаписываем — запись повторит попытку.
+            if (stored?.Version == 1) TryBackupLegacyReportsUnsafe();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -939,10 +947,47 @@ public sealed class SessionAnalyzer
         }
     }
 
+    /// <summary>Создаёт .v1.bak для прочитанного файла версии 1; false — оригинал пока нельзя перезаписывать.</summary>
+    private bool TryBackupLegacyReportsUnsafe()
+    {
+        if (_reportsFilePath == null || !File.Exists(_reportsFilePath))
+        {
+            _legacyBackupPending = false;
+            return true;
+        }
+        string backup = _reportsFilePath + ".v1.bak";
+        if (File.Exists(backup))
+        {
+            _legacyBackupPending = false;
+            if (_lastError != null && _lastError.StartsWith("session reports backup: ", StringComparison.Ordinal))
+                _lastError = null;
+            return true;
+        }
+        try
+        {
+            File.Copy(_reportsFilePath, backup);
+            _legacyBackupPending = false;
+            if (_lastError != null && _lastError.StartsWith("session reports backup: ", StringComparison.Ordinal))
+                _lastError = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _legacyBackupPending = true;
+            _lastError = "session reports backup: " + ex.Message;
+            return false;
+        }
+    }
+
     private void TrimReportsUnsafe()
     {
         if (_reports.Count > MaxStoredSessions)
             _reports.RemoveRange(MaxStoredSessions, _reports.Count - MaxStoredSessions);
+    }
+
+    public bool RetrySave()
+    {
+        lock (_sync) { SaveReportsUnsafe(); return _lastError == null; }
     }
 
     private void SaveReportsUnsafe()
@@ -953,12 +998,15 @@ public sealed class SessionAnalyzer
             // Прежние отчёты так и не прочитаны и не отложены: лучше не сохранить новый, чем стереть все старые.
             if (_unreadFile) return;
         }
+        // Старые отчёты прочитаны, но резервная копия .v1.bak не создана: оригинал не затираем.
+        if (_reportsFilePath != null && _legacyBackupPending && !TryBackupLegacyReportsUnsafe()) return;
         TrimReportsUnsafe();
         if (_reportsFilePath == null) return;
         try
         {
-            string json = JsonSerializer.Serialize(new StoredReports { Reports = _reports }, JsonOptions);
+            string json = JsonSerializer.Serialize(new StoredReports { Version = 2, Reports = _reports }, JsonOptions);
             HistoryJournal.AtomicWriteAllText(_reportsFilePath, json);
+            _legacyBackupPending = false;
             _lastError = null;
         }
         catch (Exception ex)
@@ -1007,6 +1055,13 @@ public enum SessionVerdictTone { Better, Worse, Neutral }
 /// <summary>Строка покомпонентной оценки сравнения: у каждого показателя свой цвет, а не один общий вердикт.</summary>
 public sealed record SessionVerdictPart(string Text, SessionVerdictTone Tone);
 
+/// <summary>Сравнение троттлинга по доле времени под ограничением (не по числу эпизодов).</summary>
+public sealed record ThrottleComparison(
+    double BaselineSharePercent,
+    double CandidateSharePercent,
+    double DeltaPercentPoints,
+    SessionVerdictTone Tone);
+
 public static class SessionComparer
 {
     /// <summary>Сессии одной и той же игры (без учёта регистра и пробелов по краям).</summary>
@@ -1053,11 +1108,38 @@ public static class SessionComparer
             parts.Add(new SessionVerdictPart(Loc.Format("макс. температура GPU {0:+0.0;-0.0;0.0}°C", gpu), Tone(-gpu)));
         if (diff.CpuTempMaxDelta is double cpu && Math.Abs(cpu) >= 1.0)
             parts.Add(new SessionVerdictPart(Loc.Format("макс. температура CPU {0:+0.0;-0.0;0.0}°C", cpu), Tone(-cpu)));
-        if (diff.StutterDelta != 0)
+        if (baseline.DurationSeconds > 0 && candidate.DurationSeconds > 0 &&
+            (diff.StutterDelta != 0 || baseline.StutterCount > 0 && baseline.DurationSeconds != candidate.DurationSeconds))
+        {
+            double a = baseline.StutterCount * 60.0 / baseline.DurationSeconds;
+            double b = candidate.StutterCount * 60.0 / candidate.DurationSeconds;
+            parts.Add(new SessionVerdictPart(Loc.Format("статтеры {0:+0;-0;0}", diff.StutterDelta)
+                + $" ({baseline.StutterCount} → {candidate.StutterCount} · {a:0.###} → {b:0.###}/60 s)", Tone(a-b)));
+        }
+        else if (diff.StutterDelta != 0)
             parts.Add(new SessionVerdictPart(Loc.Format("статтеры {0:+0;-0;0}", diff.StutterDelta), Tone(-diff.StutterDelta)));
+        if (CompareThrottle(baseline, candidate) is { } throttle && Math.Abs(throttle.DeltaPercentPoints) >= 0.5)
+            parts.Add(new SessionVerdictPart(
+                Loc.Format("троттлинг {0}% → {1}% времени ({2:+0.0;-0.0;0.0} п.п.)",
+                    throttle.BaselineSharePercent, throttle.CandidateSharePercent, throttle.DeltaPercentPoints),
+                throttle.Tone));
         if (parts.Count == 0)
             parts.Add(new SessionVerdictPart(Loc.T("Показатели практически одинаковы (в пределах погрешности)."), SessionVerdictTone.Neutral));
         return parts;
+    }
+
+    /// <summary>
+    /// Оценка изменения троттлинга для сессий разной длины: сравнивается доля времени под ограничением
+    /// в процентных пунктах, а не число эпизодов (две сессии по 10 и 60 минут с двумя эпизодами
+    /// оцениваются нейтрально). null — длительность хотя бы одной сессии неизвестна.
+    /// </summary>
+    public static ThrottleComparison? CompareThrottle(SessionReport baseline, SessionReport candidate)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (baseline.ThrottleTimeSharePercent is not double a || candidate.ThrottleTimeSharePercent is not double b) return null;
+        double delta = Math.Round(b - a, 1);
+        return new ThrottleComparison(a, b, delta, delta < 0 ? SessionVerdictTone.Better : delta > 0 ? SessionVerdictTone.Worse : SessionVerdictTone.Neutral);
     }
 
     private static SessionVerdictTone Tone(double delta) =>
@@ -1091,6 +1173,10 @@ public static class SessionComparer
             parts.Add(new LocText("1% low {0:+0.0;-0.0;0.0} ({1:+0.0;-0.0;0.0}%)", low1Delta, low1Pct));
         if (gpuTempDelta.HasValue && Math.Abs(gpuTempDelta.Value) >= 1.0)
             parts.Add(new LocText("макс. температура GPU {0:+0.0;-0.0;0.0}°C", gpuTempDelta));
+        if (baseline.DurationSeconds > 0 && candidate.DurationSeconds > 0 &&
+            (stutterDelta != 0 || baseline.StutterCount > 0 && baseline.DurationSeconds != candidate.DurationSeconds))
+            parts.Add(new LocText("{0:0.###}/60 s → {1:0.###}/60 s",
+                baseline.StutterCount * 60.0 / baseline.DurationSeconds, candidate.StutterCount * 60.0 / candidate.DurationSeconds));
         if (stutterDelta != 0)
             parts.Add(new LocText("статтеры {0:+0;-0;0}", stutterDelta));
 

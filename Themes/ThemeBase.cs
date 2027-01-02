@@ -28,6 +28,8 @@ public abstract class WidgetTheme
     /// <summary>Нижний цвет фона — для подложки, когда содержимое равномерно уменьшено внутри окна.</summary>
     public virtual Color PreviewBottom => PreviewTop;
     public virtual double PreviewCornerRadius => 18;
+    /// <summary>Палитра и характер активной темы для синхронизированной мини-полоски.</summary>
+    internal virtual StudioLook? Look => null;
 
     /// <summary>Нужно ли окну виджета крутить таймер плавной анимации для этой темы.</summary>
     public virtual bool IsAnimated => false;
@@ -787,7 +789,7 @@ public sealed class CardTheme : WidgetTheme
             double top = cy;
             if (load && temp)
             {
-                p.DrawText($"{Fmt.N(s.CpuLoad)}%", ix, top - 3, 27, text, _sp.NumWeight, _sp.NumFont);
+                p.DrawText(s.CpuLoadOk ? $"{Fmt.N(s.CpuLoad)}%" : "—", ix, top - 3, 27, s.CpuLoadOk ? text : dim, _sp.NumWeight, _sp.NumFont);
                 p.Sparkline(s.CpuHistory, ix + 88, top + 6, InnerWidth - 88 - 78, 32, _sp.Accent);
                 p.DrawTextRight(Lab("Температура"), right, top + 1, 8.4, muted, FontWeights.Medium, _sp.BodyFont);
                 p.DrawTextRight(tempOk ? $"{Fmt.N(tempValue)}°C" : "—", right, top + 12, 19.5,
@@ -795,7 +797,7 @@ public sealed class CardTheme : WidgetTheme
             }
             else if (load)
             {
-                p.DrawText($"{Fmt.N(s.CpuLoad)}%", ix, top - 3, 27, text, _sp.NumWeight, _sp.NumFont);
+                p.DrawText(s.CpuLoadOk ? $"{Fmt.N(s.CpuLoad)}%" : "—", ix, top - 3, 27, s.CpuLoadOk ? text : dim, _sp.NumWeight, _sp.NumFont);
                 p.Sparkline(s.CpuHistory, ix + 100, top + 6, InnerWidth - 100, 32, _sp.Accent);
             }
             else
@@ -820,7 +822,11 @@ public sealed class CardTheme : WidgetTheme
     private void DrawCoreBars(Painter p, SensorSnapshot s, double x, double top)
     {
         int n = s.CpuCores.Length;
-        if (n == 0) n = 16;
+        if (n == 0)
+        {
+            p.DrawText("—", x, top + 2, 12, Painter.Br(_sp.Muted), _sp.NumWeight, _sp.NumFont);
+            return;
+        }
         const int cols = 8;
         int rows = (n + cols - 1) / cols;
         double cellW = InnerWidth / cols;
@@ -856,14 +862,17 @@ public sealed class CardTheme : WidgetTheme
         {
             cy += 4;
             double top = cy;
-            p.DrawText($"{Fmt.N(s.RamLoadPercent)}%", ix, top - 2, 26, text, _sp.NumWeight, _sp.NumFont);
-            p.DrawTextRight(Loc.Format("{0} / {1} ГБ", Fmt.N(s.RamUsedGb, "0.0"), Fmt.N(s.RamTotalGb, "0.0")), right, top + 9, 10.5, muted, FontWeights.SemiBold, _sp.BodyFont);
+            p.DrawText(s.RamTotalGb > 0 ? $"{Fmt.N(s.RamLoadPercent)}%" : "—", ix, top - 2, 26, text, _sp.NumWeight, _sp.NumFont);
+            p.DrawTextRight(s.RamTotalGb <= 0 ? "—" : Loc.Format("{0} / {1} ГБ", Fmt.N(s.RamUsedGb, "0.0"), Fmt.N(s.RamTotalGb, "0.0")), right, top + 9, 10.5, muted, FontWeights.SemiBold, _sp.BodyFont);
             cy += 26 + 6;
             p.RoundRect(Painter.Br(Painter.WithAlpha(_sp.Text, _sp.Light ? (byte)18 : (byte)28)), null, 0, ix, cy, InnerWidth, 6, 3);
-            double fw = Math.Max(6, InnerWidth * Fmt.Clamp(s.RamLoadPercent, 0, 100) / 100.0);
-            var g = new LinearGradientBrush(_sp.Accent, _sp.Accent2, 0);
-            g.Freeze();
-            p.RoundRect(g, null, 0, ix, cy, fw, 6, 3);
+            if (s.RamTotalGb > 0)
+            {
+                double fw = Math.Max(6, InnerWidth * Fmt.Clamp(s.RamLoadPercent, 0, 100) / 100.0);
+                var g = new LinearGradientBrush(_sp.Accent, _sp.Accent2, 0);
+                g.Freeze();
+                p.RoundRect(g, null, 0, ix, cy, fw, 6, 3);
+            }
             cy += 6;
         }
         if (speed)

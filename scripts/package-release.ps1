@@ -20,16 +20,20 @@ $version = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup
 if (-not $version) { throw 'Не удалось прочитать Version из PulseEye.csproj' }
 
 if (-not $DotnetPath) {
-    $candidate = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
-    if (Test-Path -LiteralPath $candidate) { $DotnetPath = $candidate }
-    if (-not $DotnetPath) {
-        $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
-        if ($cmd) { $DotnetPath = $cmd.Source }
-    }
+    $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
+    if ($cmd) { $DotnetPath = $cmd.Source }
+    else { $DotnetPath = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe' }
 }
 if (-not $DotnetPath -or -not (Test-Path -LiteralPath $DotnetPath -PathType Leaf)) {
-    throw 'Не найден dotnet. Установите .NET SDK 9 или передайте -DotnetPath.'
+    throw 'Не найден dotnet. Установите .NET SDK 10 LTS или передайте -DotnetPath.'
 }
+
+Push-Location -LiteralPath $repo
+try {
+    $sdk = & $DotnetPath --version
+    if ($LASTEXITCODE -ne 0 -or $sdk -notmatch '^10\.0\.\d+$') { throw 'Нужен .NET SDK 10 LTS.' }
+}
+finally { Pop-Location }
 
 $publish = [System.IO.Path]::GetFullPath((Join-Path $repo 'publish'))
 $dist = [System.IO.Path]::GetFullPath((Join-Path $repo 'dist'))
@@ -42,7 +46,7 @@ New-Item -ItemType Directory -Path $publish -Force | Out-Null
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
 Write-Host "PulseEye ${version}: публикация self-contained win-x64..."
-& $DotnetPath publish $project -c $Configuration -r win-x64 --self-contained true `
+& $DotnetPath publish $project -c $Configuration -f net10.0-windows -r win-x64 --self-contained true `
     -p:PublishReadyToRun=true -p:DebugType=none -p:DebugSymbols=false -o $publish -v q -nologo
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish завершился с кодом $LASTEXITCODE" }
 

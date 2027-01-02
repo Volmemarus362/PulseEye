@@ -40,6 +40,8 @@
 - **图表与历史。** 最多 720 分钟的内存历史（默认 30，可在快速设置中修改），时间窗口 1 分钟至 2 小时，可选择曲线（处理器、显卡、内存、FPS 等）并导出原始 CSV。历史记录不写入磁盘，退出时清空。
 - **进程列表。** 最多 20 个进程（可设置），可按处理器、内存或显卡负载排序，实时刷新。PulseEye 只读取进程指标，不会结束进程。
 - **游戏会话。** 根据当前 FPS 应用自动识别游戏：时长、平均与最低 FPS、1% low、最差帧、显卡最高温度、降频事件和卡顿分析。报告可导出为 Markdown 或 JSON；最近 20 份保存在本地 `session-reports.json`。
+
+在普通模式下，即使关闭控制中心，PulseEye 也会采集进程数据。本地报告及导出文件可能包含后台进程名称、CPU 峰值负载和与卡顿同时发生的次数。时间上的重合并不代表因果关系。
 - **风扇。** 页面显示可用风扇、PWM 范围、当前转速和驱动策略、曲线与模式。**模式和曲线通过 NVML 作用于 NVIDIA 显卡风扇。主板、处理器和控制器风扇只有在 LibreHardwareMonitor 找到对应控制接口时才可修改；在按下「应用」之前，PulseEye 不会改动它们。** 控制风扇会改变真实转速 —— 请勿关闭自动回退。
 - **HID 电量。** 支持鼠标、键盘、耳机与手柄的剩余电量、设备类型和状态（电池供电、充电中、已充满）；后台 HID 页面不会阻塞设备。
 - **Web / 配置。** Web 面板、PIN、端口、局域网访问、二维码、游戏配置、通知、任务栏迷你条以及免 UAC 启动助手。
@@ -59,16 +61,16 @@
 便携版：下载 `PulseEye-<version>-win-x64.zip`，核对哈希后**完整解压整个目录**（例如 `C:\Apps\PulseEye`）。无需安装：这是面向 64 位 Windows 10/11 的自包含构建，内置 .NET 和所需组件。手动更新时先关闭程序再替换文件：设置与会话报告单独保存在 `%APPDATA%\PulseEye`。
 
 ```powershell
-# 以 4.0.7 为例 —— 请替换为实际下载的版本
-Get-FileHash .\PulseEye-Setup-4.0.7.exe -Algorithm SHA256
-Get-FileHash .\PulseEye-4.0.7-win-x64.zip -Algorithm SHA256
+# 以 4.0.8 为例 —— 请替换为实际下载的版本
+Get-FileHash .\PulseEye-Setup-4.0.8.exe -Algorithm SHA256
+Get-FileHash .\PulseEye-4.0.8-win-x64.zip -Algorithm SHA256
 ```
 
-**代码签名：** PulseEye 使用 SignPath Foundation 为发布版本进行代码签名——该基金会为开源项目提供免费的 Authenticode 签名。项目获批后，发布的 `PulseEye.exe` 和安装程序将通过 SignPath 签名；4.0.7 及更早版本未签名。参见 [CODE_SIGNING.en.md](CODE_SIGNING.en.md)。
+**代码签名：** PulseEye 使用 SignPath Foundation 为发布版本进行代码签名——该基金会为开源项目提供免费的 Authenticode 签名。项目获批后，发布的 `PulseEye.exe` 和安装程序将通过 SignPath 签名；4.0.8 及更早版本未签名。参见 [CODE_SIGNING.en.md](CODE_SIGNING.en.md)。
 
 ### 首次启动与 Windows 警告
 
-4.0.7 及更早版本的构建**没有代码签名**，因此 Windows SmartScreen 可能在首次运行下载的 EXE 时发出一次警告。该警告针对缺少数字签名，并不代表检测到恶意软件。
+4.0.8 及更早版本的构建**没有代码签名**，因此 Windows SmartScreen 可能在首次运行下载的 EXE 时发出一次警告。该警告针对缺少数字签名，并不代表检测到恶意软件。
 
 - 请确认文件来自官方 Releases 页面，且 SHA-256 与 `SHA256SUMS.txt` 一致。
 - 安装程序没有付费数字签名，SmartScreen 可能显示「未知发布者」警告。便携压缩包可在解压前移除网络标记：**压缩包属性 → 解除锁定 → 确定**，或执行 `Unblock-File .\PulseEye-<version>-win-x64.zip`。
@@ -133,7 +135,7 @@ Get-FileHash .\PulseEye-4.0.7-win-x64.zip -Algorithm SHA256
 
 ## 从源码构建
 
-要求：Windows 10/11 x64 与 [.NET SDK 9](https://dotnet.microsoft.com/download/dotnet/9.0)。
+要求：Windows 10/11 x64 与 [.NET SDK 10 LTS](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ```powershell
 git clone https://github.com/Volmemarus362/PulseEye.git PulseEye

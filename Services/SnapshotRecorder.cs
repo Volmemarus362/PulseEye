@@ -27,7 +27,7 @@ public sealed class SnapshotRecorder
 
         // Кадры — раньше общих данных снимка: по имени игры в них закрывается прежняя сессия и открывается новая,
         // иначе первые фризы новой игры попали бы в отчёт предыдущей.
-        if (s.FpsOk && FpsTracker.IsGameActivity(s.FpsLabel))
+        if (s.FpsOk && !s.FpsRepeated && FpsTracker.IsGameActivity(s.FpsLabel))
         {
             if (s.NewFrameTimesMs is { Length: > 0 } frames)
             {
@@ -45,7 +45,5 @@ public sealed class SnapshotRecorder
             }
         }
         _sessions.AddSnapshot(s);
-        if (s.GpuOk && (s.GpuThrottleThermal || s.GpuThrottlePower || s.GpuThrottleReliability))
-            _sessions.RecordThrottle(s.Time, s.GpuThrottleText);
     }
 }

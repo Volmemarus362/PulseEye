@@ -28,8 +28,8 @@ body:
     id: pulseeye-version
     attributes:
       label: PulseEye version
-      description: Shown in the title bar of the Control Center or in the installer, e.g. `4.0.7`.
-      placeholder: "4.0.7"
+      description: Shown in the title bar of the Control Center or in the installer, e.g. `4.0.8`.
+      placeholder: "4.0.8"
     validations:
       required: true
   - type: input

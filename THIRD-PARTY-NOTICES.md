@@ -6,7 +6,7 @@ PulseEye — самостоятельная программа PulseEye; пер�
 
 | Компонент | Назначение | Лицензия / источник |
 |---|---|---|
-| .NET 9 Runtime, WPF, Windows Desktop Runtime | Платформа приложения; входит в self-contained сборку | MIT, © .NET Foundation and Contributors — https://github.com/dotnet/runtime |
+| .NET 10 Runtime, WPF, Windows Desktop Runtime | Платформа приложения; входит в self-contained сборку | MIT, © .NET Foundation and Contributors — https://github.com/dotnet/runtime |
 | LibreHardwareMonitorLib 0.9.6 | Чтение датчиков температуры и питания через помощника | MPL-2.0 — https://github.com/LibreHardwareMonitor/LibreHardwareMonitor |
 | System.Diagnostics.PerformanceCounter 9.0.0 | Счётчики производительности Windows | MIT — https://github.com/dotnet/runtime |
 | System.Management 10.0.2 | Запросы WMI о модулях памяти и накопителях | MIT — https://github.com/dotnet/runtime |

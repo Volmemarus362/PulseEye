@@ -73,7 +73,7 @@ public sealed class GpuFanSupervisor
     private FanCurve? _curve;
     private Owner _owner;
     private bool _restorePending;      // кулер ещё не вернулся прошивке — повторяем
-    private (int? Percent, GpuReading Reading)? _powerRetry; // лимит из профиля игры, который ждёт помощника
+    private (int? Percent, GpuReading Reading, int? Exact)? _powerRetry; // лимит из профиля игры, который ждёт помощника
     private DateTime _nextPowerUtc = DateTime.MinValue;
     private bool _waitingForHelper;    // режим выбран, но применить его сейчас некому
     private int _applied = -1;
@@ -155,7 +155,7 @@ public sealed class GpuFanSupervisor
             if (_powerRetry is { } power && now >= _nextPowerUtc && _helperConnected())
             {
                 _nextPowerUtc = now + RetryInterval;
-                SetPowerLimitPercent(power.Percent, power.Reading, waitForHelper: true);
+                SetPowerLimitPercent(power.Percent, power.Reading, waitForHelper: true, power.Exact);
             }
             // Пока режим ждёт помощника, возвращать кулер незачем: после подключения он сразу получит этот режим.
             if (_restorePending && !_waitingForHelper && now >= _nextAttemptUtc)
@@ -225,25 +225,33 @@ public sealed class GpuFanSupervisor
     /// Лимит мощности в процентах от штатного; null — вернуть штатный.
     /// <paramref name="waitForHelper"/> — если сейчас нет прав, повторить, когда подключится помощник (профиль игры и откат после неё).
     /// </summary>
-    public FanCommandResult SetPowerLimitPercent(int? percent, GpuReading? reading, bool waitForHelper = false)
+    public FanCommandResult SetPowerLimitPercent(int? percent, GpuReading? reading, bool waitForHelper = false, int? exact = null)
     {
         lock (_sync)
         {
-            var res = _closed ? new FanCommandResult(false, "сенсор остановлен", null) : SetPowerLimitLocked(percent, reading);
-            _powerRetry = waitForHelper && !_closed && !res.Ok && res.ErrorCode == NvmlSensor.NoPermission && reading != null ? (percent, reading) : null;
+            var res = _closed ? new FanCommandResult(false, "сенсор остановлен", null) : SetPowerLimitLocked(percent, reading, exact);
+            _powerRetry = waitForHelper && !_closed && !res.Ok && res.ErrorCode == NvmlSensor.NoPermission && reading != null ? (percent, reading, exact) : null;
             _powerStatus = res.Message;
             return res;
         }
     }
 
-    private FanCommandResult SetPowerLimitLocked(int? percent, GpuReading? reading)
+    private FanCommandResult SetPowerLimitLocked(int? percent, GpuReading? reading, int? exact)
     {
         if (reading == null) return new FanCommandResult(false, "NVML недоступна", null);
         double stock = reading.PowerDefaultW > 0 ? reading.PowerDefaultW : reading.PowerLimitW;
         if (stock <= 0) return new FanCommandResult(false, "Видеокарта не сообщает лимит мощности", null);
 
         double? watts = null;
-        if (percent.HasValue)
+        if (exact is int mw)
+        {
+            double target = mw / 1000.0;
+            if (reading.DeviceId.Length == 0 || reading.PowerMinW <= 0 || target < reading.PowerMinW ||
+                target > reading.PowerMaxW || target < stock * .4 || target > stock * 1.3)
+                return new FanCommandResult(false, "Точный возврат лимита GPU невозможен", null);
+            watts = target;
+        }
+        else if (percent.HasValue)
         {
             double wanted = stock * Math.Clamp(percent.Value, 40, 130) / 100.0;
             double min = reading.PowerMinW > 0 ? reading.PowerMinW : stock * 0.4;
@@ -255,7 +263,7 @@ public sealed class GpuFanSupervisor
         int appliedWatts = (int)Math.Round(watts ?? stock);
         if (!res.Ok && res.ErrorCode == NvmlSensor.NoPermission && _helperConnected())
         {
-            var reply = _send(new FanCommandRequest { Cmd = "gpu_power_limit", Watts = watts });
+            var reply = _send(new FanCommandRequest { Cmd = "gpu_power_limit", Watts = watts, DeviceId = reading.DeviceId.Length == 0 ? null : reading.DeviceId });
             res = reply.Ok
                 ? new FanCommandResult(true, LocText.Empty, null)
                 : new FanCommandResult(false, reply.Error, null)

@@ -36,6 +36,7 @@ internal sealed class StudioHorizonTheme : WidgetTheme
     public override Color PreviewBottom => _pal.BgBottom;
     public override Color PreviewAccent => _pal.Teal;
     public override double PreviewCornerRadius => 18;
+    internal override StudioLook? Look => _k;
     public override Color GripColor => Color.FromArgb(165, 203, 213, 225);
     public override Rect? ToggleButtonBounds(SensorSnapshot s, AppSettings cfg, double ppd) => _toggle;
     public override Rect? HideButtonBounds(SensorSnapshot s, AppSettings cfg, double ppd) => _hide;
@@ -191,7 +192,7 @@ internal sealed class StudioHorizonTheme : WidgetTheme
         HorizonPanelKind.Ping => "ПИНГ · СЕТЬ",
         _ => "ТЕМП. ПЛАТЫ",
     });
-    private static string MemoryText(double used, double total) => Loc.Format("{0} / {1} ГБ", Fmt.N(used, "0.0"), Fmt.N(total, "0.0"));
+    private static string MemoryText(double used, double total) => total > 0 ? Loc.Format("{0} / {1} ГБ", Fmt.N(used, "0.0"), Fmt.N(total, "0.0")) : "—";
 
     /// <summary>Пояснение в правом углу широкой плитки — на одной строке с заголовком.</summary>
     private static string PanelNote(HorizonPanelKind kind, SensorSnapshot s, AppSettings cfg) => kind switch
@@ -237,7 +238,7 @@ internal sealed class StudioHorizonTheme : WidgetTheme
                 DrawGaugeTile(p, card, left, right, labelBottom, bottom, okH ? TempFraction(ht) : 0, okH ? Temperature(ht) : "—", okH ? Painter.TempColor(ht) : _k.Dim, okH ? Painter.Mix(_pal.Amber, _pal.Pink, Fmt.Clamp01((ht - 65) / 35.0)) : _k.Dim, _pal.Pink, okH ? "" : Loc.T("датчик недоступен"), labelSize, okH);
                 break;
             case HorizonPanelKind.CpuLoad:
-                DrawGaugeTile(p, card, left, right, labelBottom, bottom, s.CpuLoad / 100.0, Fmt.N(Math.Round(s.CpuLoad)) + "%", _k.Text, accent, accent2, "", labelSize);
+                DrawGaugeTile(p, card, left, right, labelBottom, bottom, s.CpuLoadOk ? s.CpuLoad / 100.0 : 0, s.CpuLoadOk ? Fmt.N(Math.Round(s.CpuLoad)) + "%" : "—", s.CpuLoadOk ? _k.Text : _k.Dim, accent, accent2, s.CpuLoadOk ? "" : Loc.T("датчик недоступен"), labelSize, s.CpuLoadOk);
                 break;
             case HorizonPanelKind.CpuTemp:
                 bool okC = s.CpuTempC.HasValue;
@@ -245,7 +246,8 @@ internal sealed class StudioHorizonTheme : WidgetTheme
                 DrawGaugeTile(p, card, left, right, labelBottom, bottom, okC ? TempFraction(ct) : 0, okC ? Temperature(ct) : "—", okC ? Painter.TempColor(ct) : _k.Dim, okC ? Painter.Mix(_pal.Sky, _pal.Pink, Fmt.Clamp01((ct - 50) / 35.0)) : _k.Dim, _pal.Pink, okC ? "" : Loc.T(s.CpuTempStatus), labelSize, okC);
                 break;
             case HorizonPanelKind.RamUsage:
-                DrawGaugeTile(p, card, left, right, labelBottom, bottom, s.RamLoadPercent / 100.0, Fmt.N(Math.Round(s.RamLoadPercent)) + "%", _k.Text, accent, accent2, MemoryText(s.RamUsedGb, s.RamTotalGb), labelSize);
+                bool okR = s.RamTotalGb > 0;
+                DrawGaugeTile(p, card, left, right, labelBottom, bottom, okR ? s.RamLoadPercent / 100.0 : 0, okR ? Fmt.N(Math.Round(s.RamLoadPercent)) + "%" : "—", okR ? _k.Text : _k.Dim, accent, accent2, okR ? MemoryText(s.RamUsedGb, s.RamTotalGb) : Loc.T("датчик недоступен"), labelSize, okR);
                 break;
             case HorizonPanelKind.Board:
                 bool okB = s.BoardTempC.HasValue;
@@ -304,6 +306,12 @@ internal sealed class StudioHorizonTheme : WidgetTheme
         pen.Freeze();
         return pen;
     }
+    private static Pen FlatPen(Brush b, double w)
+    {
+        var pen = new Pen(b, w) { StartLineCap = PenLineCap.Flat, EndLineCap = PenLineCap.Flat, LineJoin = PenLineJoin.Miter };
+        pen.Freeze();
+        return pen;
+    }
 
     private void DrawGaugeTile(Painter p, Rect card, double left, double right, double top, double bottom, double fraction, string value, Color valueColor, Color accent, Color accent2, string caption, double labelSize, bool available = true)
     {
@@ -318,25 +326,92 @@ internal sealed class StudioHorizonTheme : WidgetTheme
         if (radius < 13) return;
         double cy = top + h / 2 + 1;
         const double start = 150, sweep = 240;
-        double th = Math.Clamp(radius * 0.115, 2.6, 7.6);
+        var flavor = _k.Flavor;
+        double th = flavor switch
+        {
+            StudioFlavor.Obsidian => Math.Clamp(radius * 0.070, 2.0, 5.4),
+            StudioFlavor.Paper => Math.Clamp(radius * 0.095, 2.4, 6.4),
+            StudioFlavor.Neon => Math.Clamp(radius * 0.128, 2.8, 8.2),
+            StudioFlavor.Ember => Math.Clamp(radius * 0.105, 2.6, 7.2),
+            _ => Math.Clamp(radius * 0.115, 2.6, 7.6),
+        };
+        Pen ArcPen(Brush b, double width) => flavor == StudioFlavor.Obsidian ? FlatPen(b, width) : RoundPen(b, width);
         // Дорожка и мягкое свечение.
         Color track = Painter.Mix(_pal.Dim, _pal.BgTop, _k.Light ? 0.0 : 0.25);
-        p.Dc.DrawGeometry(null, RoundPen(Painter.Br(StudioDraw.A(_pal.Dim, 82)), th), Arc(cx, cy, radius, start, sweep));
+        byte trackA = flavor switch
+        {
+            StudioFlavor.Obsidian => 70,
+            StudioFlavor.Neon => 104,
+            StudioFlavor.Paper => 62,
+            StudioFlavor.Ember => 72,
+            _ => 82,
+        };
+        p.Dc.DrawGeometry(null, ArcPen(Painter.Br(StudioDraw.A(track, trackA)), th), Arc(cx, cy, radius, start, sweep));
+        if (flavor == StudioFlavor.Paper)
+        {
+            // Печатная шкала: тонкая внутренняя линия-эхо под цветной дугой.
+            p.Dc.DrawGeometry(null, RoundPen(Painter.Br(StudioDraw.A(accent, 42)), 1), Arc(cx, cy, radius - th * 0.95, start, sweep));
+        }
+        if (flavor == StudioFlavor.Obsidian)
+        {
+            // Приборный сектор: короткие квадратные засечки по внешнему ободу.
+            for (int i = 0; i <= 12; i++)
+            {
+                double a = (start + sweep * i / 12.0) * Math.PI / 180.0;
+                double r1 = radius - th * 1.25, r2 = radius - th * 0.35;
+                p.Dc.DrawLine(FlatPen(Painter.Br(StudioDraw.A(accent, (byte)(i % 3 == 0 ? 150 : 70))), i % 3 == 0 ? 1.4 : 0.9),
+                    new Point(cx + r1 * Math.Cos(a), cy + r1 * Math.Sin(a)), new Point(cx + r2 * Math.Cos(a), cy + r2 * Math.Sin(a)));
+            }
+        }
         if (fraction > 0.004)
         {
             double sw = sweep * fraction;
             var arc = Arc(cx, cy, radius, start, sw);
-            p.Dc.DrawGeometry(null, RoundPen(Painter.Br(StudioDraw.A(accent, 36)), th * 2.6), arc);
-            p.Dc.DrawGeometry(null, RoundPen(StudioDraw.Gradient(accent, accent2, 0), th), arc);
+            if (flavor == StudioFlavor.Neon)
+            {
+                p.Dc.DrawGeometry(null, RoundPen(Painter.Br(StudioDraw.A(accent, 56)), th * 3.2), arc);
+                p.Dc.DrawGeometry(null, RoundPen(StudioDraw.Gradient(accent, accent2, 0), th), arc);
+                p.Dc.DrawGeometry(null, RoundPen(Painter.Br(StudioDraw.A(Colors.White, 130)), th * 0.24), Arc(cx, cy, radius + th * 0.2, start, sw));
+            }
+            else if (flavor == StudioFlavor.Obsidian)
+            {
+                p.Dc.DrawGeometry(null, FlatPen(Painter.Br(StudioDraw.A(accent, 36)), th * 1.9), Arc(cx, cy, radius + th * 1.2, start, sw));
+                p.Dc.DrawGeometry(null, FlatPen(StudioDraw.Gradient(accent, accent2, 0), th), arc);
+            }
+            else if (flavor == StudioFlavor.Paper)
+            {
+                p.Dc.DrawGeometry(null, RoundPen(Painter.Br(StudioDraw.A(accent, 26)), th * 2.1), arc);
+                p.Dc.DrawGeometry(null, RoundPen(StudioDraw.Gradient(accent, accent2, 0), th), arc);
+                double ea = (start + sw) * Math.PI / 180.0;
+                var end = new Point(cx + radius * Math.Cos(ea), cy + radius * Math.Sin(ea));
+                p.Dc.DrawEllipse(Painter.Br(Colors.White), Painter.Stroke(Painter.Br(_k.Light ? Painter.Mix(accent, Colors.Black, 0.2) : accent), 1.2), end, th * 0.62, th * 0.62);
+            }
+            else if (flavor == StudioFlavor.Ember)
+            {
+                p.Dc.DrawGeometry(null, RoundPen(Painter.Br(StudioDraw.A(accent, 32)), th * 2.3), arc);
+                p.Dc.DrawGeometry(null, RoundPen(StudioDraw.Gradient(accent, accent2, 0), th), arc);
+            }
+            else
+            {
+                p.Dc.DrawGeometry(null, ArcPen(Painter.Br(StudioDraw.A(accent, (byte)(flavor == StudioFlavor.Midnight ? 44 : 36))), th * 2.6), arc);
+                p.Dc.DrawGeometry(null, ArcPen(StudioDraw.Gradient(accent, accent2, 0), th), arc);
+            }
         }
         // Деления по внешней дуге.
         if (radius >= 30)
         {
-            var tick = Painter.Stroke(Painter.Br(StudioDraw.A(Painter.Mix(_pal.Muted, accent, 0.35), 150)), Math.Max(0.9, radius * 0.014));
-            for (int i = 0; i <= 10; i++)
+            bool sparse = flavor == StudioFlavor.Neon || flavor == StudioFlavor.Paper;
+            var tick = flavor == StudioFlavor.Obsidian
+                ? FlatPen(Painter.Br(StudioDraw.A(Painter.Mix(_pal.Muted, accent, 0.2), 140)), 1)
+                : Painter.Stroke(Painter.Br(StudioDraw.A(Painter.Mix(_pal.Muted, accent, 0.35), (byte)(flavor == StudioFlavor.Neon ? 190 : 150))), Math.Max(0.9, radius * 0.014));
+            int tickCount = flavor == StudioFlavor.Obsidian ? 12 : 10;
+            for (int i = 0; i <= tickCount; i++)
             {
-                double a = (start + sweep * i / 10.0) * Math.PI / 180.0;
-                double r1 = radius + th * 1.0 + 2.0, r2 = r1 + (i % 5 == 0 ? 4.0 : 2.4);
+                bool major = i % (tickCount / 2) == 0;
+                if (sparse && !major && i % 2 != 0) continue;
+                double a = (start + sweep * i / (double)tickCount) * Math.PI / 180.0;
+                double r1 = radius + th * 1.0 + 2.0;
+                double r2 = r1 + (major ? 4.0 : 2.4) * (flavor == StudioFlavor.Neon ? 1.25 : 1.0);
                 p.Dc.DrawLine(tick, new Point(cx + r1 * Math.Cos(a), cy + r1 * Math.Sin(a)), new Point(cx + r2 * Math.Cos(a), cy + r2 * Math.Sin(a)));
             }
         }
@@ -345,10 +420,58 @@ internal sealed class StudioHorizonTheme : WidgetTheme
         {
             double ang = (start + sweep * fraction) * Math.PI / 180.0;
             var tip = new Point(cx + radius * 0.82 * Math.Cos(ang), cy + radius * 0.82 * Math.Sin(ang));
-            p.Dc.DrawLine(Painter.Stroke(Painter.Br(StudioDraw.A(Colors.Black, 95)), Math.Max(2.2, radius * 0.055) + 1.4), new Point(cx, cy), tip);
-            p.Dc.DrawLine(RoundPen(Painter.Br(_k.Light ? Painter.Mix(accent, Colors.Black, 0.3) : Painter.Mix(accent, Colors.White, 0.55)), Math.Max(1.7, radius * 0.05)), new Point(cx, cy), tip);
-            p.Dc.DrawEllipse(Painter.Br(Painter.Mix(_pal.DeepHub, _pal.BgTop, 0.2)), Painter.Stroke(Painter.Br(accent), Math.Max(1.2, radius * 0.035)), new Point(cx, cy), radius * 0.17, radius * 0.17);
-            p.Dc.DrawEllipse(Painter.Br(_k.Text), null, new Point(cx, cy), Math.Max(1.6, radius * 0.065), Math.Max(1.6, radius * 0.065));
+            if (flavor == StudioFlavor.Obsidian)
+            {
+                // Строгая стрелка-риска без светящегося хаба.
+                p.Dc.DrawLine(FlatPen(Painter.Br(StudioDraw.A(Colors.White, 210)), Math.Max(1.3, radius * 0.032)), new Point(cx, cy), tip);
+                p.RoundRect(Painter.Br(Painter.Mix(_pal.DeepHub, _pal.BgTop, 0.15)), Painter.Br(Painter.Mix(accent, _k.Text, 0.4)),
+                    1, cx - radius * 0.10, cy - radius * 0.10, radius * 0.20, radius * 0.20, 1.5);
+                p.RoundRect(Painter.Br(accent), null, 0, cx - radius * 0.035, cy - radius * 0.035, radius * 0.07, radius * 0.07, 1);
+            }
+            else if (flavor == StudioFlavor.Paper)
+            {
+                // Тонкая чернильная стрелка с полым наконечником.
+                Color ink = _k.Light ? Painter.Mix(accent, Colors.Black, 0.45) : Painter.Mix(accent, Colors.White, 0.35);
+                double nr = Math.Max(1.1, radius * 0.026);
+                p.Dc.DrawLine(RoundPen(Painter.Br(ink), Math.Max(1.3, radius * 0.038)), new Point(cx, cy), tip);
+                p.Dc.DrawEllipse(Painter.Br(_k.BgTop), Painter.Stroke(Painter.Br(ink), 1.4), tip, nr, nr);
+                p.Dc.DrawEllipse(Painter.Br(ink), null, new Point(cx, cy), Math.Max(2.0, radius * 0.11), Math.Max(2.0, radius * 0.11));
+                p.Dc.DrawEllipse(Painter.Br(Colors.White), null, new Point(cx, cy), Math.Max(0.8, radius * 0.045), Math.Max(0.8, radius * 0.045));
+            }
+            else if (flavor == StudioFlavor.Neon)
+            {
+                p.Dc.DrawLine(Painter.Stroke(Painter.Br(StudioDraw.A(accent, 120)), Math.Max(3.2, radius * 0.085)), new Point(cx, cy), tip);
+                p.Dc.DrawLine(RoundPen(Painter.Br(Painter.Mix(accent, Colors.White, 0.7)), Math.Max(1.8, radius * 0.05)), new Point(cx, cy), tip);
+                p.Dc.DrawEllipse(Painter.Br(StudioDraw.A(accent, 70)), null, new Point(cx, cy), radius * 0.25, radius * 0.25);
+                p.Dc.DrawEllipse(Painter.Br(Painter.Mix(_pal.DeepHub, _pal.BgTop, 0.15)), Painter.Stroke(Painter.Br(Painter.Mix(accent, Colors.White, 0.25)), Math.Max(1.5, radius * 0.045)), new Point(cx, cy), radius * 0.16, radius * 0.16);
+                p.Dc.DrawEllipse(Painter.Br(Colors.White), null, new Point(cx, cy), Math.Max(1.6, radius * 0.06), Math.Max(1.6, radius * 0.06));
+            }
+            else if (flavor == StudioFlavor.Ember)
+            {
+                p.Dc.DrawLine(Painter.Stroke(Painter.Br(StudioDraw.A(Colors.Black, 110)), Math.Max(2.2, radius * 0.055) + 1.4), new Point(cx, cy), tip);
+                p.Dc.DrawLine(RoundPen(Painter.Br(Painter.Mix(accent, Colors.White, 0.42)), Math.Max(1.7, radius * 0.05)), new Point(cx, cy), tip);
+                p.Dc.DrawEllipse(Painter.Br(Painter.Col(28, 19, 12)), Painter.Stroke(Painter.Br(accent), Math.Max(1.4, radius * 0.04)), new Point(cx, cy), radius * 0.17, radius * 0.17);
+                p.Dc.DrawEllipse(Painter.Br(accent), null, new Point(cx, cy), Math.Max(1.6, radius * 0.07), Math.Max(1.6, radius * 0.07));
+                var dia = new StreamGeometry();
+                using (var gh = dia.Open())
+                {
+                    gh.BeginFigure(tip, true, true);
+                    double nx = Math.Cos(ang + Math.PI / 2), ny = Math.Sin(ang + Math.PI / 2);
+                    double bx = cx + radius * 0.70 * Math.Cos(ang), by = cy + radius * 0.70 * Math.Sin(ang);
+                    double wd = Math.Max(2.0, radius * 0.055);
+                    gh.LineTo(new Point(bx + nx * wd, by + ny * wd), false, false);
+                    gh.LineTo(new Point(bx - nx * wd, by - ny * wd), false, false);
+                }
+                dia.Freeze();
+                p.Dc.DrawGeometry(Painter.Br(Painter.Mix(accent, Colors.White, 0.15)), null, dia);
+            }
+            else
+            {
+                p.Dc.DrawLine(Painter.Stroke(Painter.Br(StudioDraw.A(Colors.Black, 95)), Math.Max(2.2, radius * 0.055) + 1.4), new Point(cx, cy), tip);
+                p.Dc.DrawLine(RoundPen(Painter.Br(_k.Light ? Painter.Mix(accent, Colors.Black, 0.3) : Painter.Mix(accent, Colors.White, 0.55)), Math.Max(1.7, radius * 0.05)), new Point(cx, cy), tip);
+                p.Dc.DrawEllipse(Painter.Br(Painter.Mix(_pal.DeepHub, _pal.BgTop, 0.2)), Painter.Stroke(Painter.Br(accent), Math.Max(1.2, radius * 0.035)), new Point(cx, cy), radius * 0.17, radius * 0.17);
+                p.Dc.DrawEllipse(Painter.Br(_k.Text), null, new Point(cx, cy), Math.Max(1.6, radius * 0.065), Math.Max(1.6, radius * 0.065));
+            }
         }
         // Крупное значение в нижнем раскрытии дуги.
         double valSize = Math.Clamp(radius * 0.39, 14.5, 29);
@@ -362,7 +485,13 @@ internal sealed class StudioHorizonTheme : WidgetTheme
     private void DrawCores(Painter p, Rect card, double left, double right, double top, double bottom, double[] cores, Color accent, Color accent2, double labelSize)
     {
         double w = right - left, h = bottom - top;
-        if (cores.Length == 0) cores = Enumerable.Repeat(0.0, 16).ToArray();
+        if (cores.Length == 0)
+        {
+            double fs = Math.Clamp(h * 0.36, 21, 42);
+            p.DrawTextInkCentered("—", left + w / 2, top + h * 0.5 - fs * 0.9, fs, Painter.Br(_k.Dim), FontWeights.SemiBold, "Bahnschrift");
+            p.DrawTextCenteredIn(Loc.T("датчик недоступен"), left + w / 2, bottom - 10, Math.Clamp(labelSize * 0.94, 6.8, 8.4), Painter.Br(_k.Muted), FontWeights.SemiBold, "Segoe UI", Math.Max(16, w - 4));
+            return;
+        }
         int n = cores.Length;
         // Ниже этой высоты ряда цифры попадают на шкалы следующего ряда.
         const double numberRow = 21;

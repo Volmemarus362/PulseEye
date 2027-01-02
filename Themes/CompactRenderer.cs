@@ -112,7 +112,7 @@ public static class CompactRenderer
             DrawMetric(p, fpsX, fpsW, s.FpsOk, s.FpsOk ? Fmt.N(Math.Round(s.Fps)) : "—", "FPS", pal.Fps, pal, CompactIcon.Fps, valueBrush, dimBrush, mutedBrush);
             DrawMetric(p, gpuX, gpuW, s.GpuOk, s.GpuOk ? $"{Fmt.N(Math.Round(s.GpuLoad))}%" : "—", "GPU", pal.Gpu, pal, CompactIcon.Gpu, valueBrush, dimBrush, mutedBrush,
                 temps, s.GpuOk && s.GpuTemp > 0 ? $"{Fmt.N(s.GpuTemp)}°" : "—", s.GpuOk && s.GpuTemp > 0 ? Painter.Br(Painter.TempColor(s.GpuTemp)) : dimBrush);
-            DrawMetric(p, cpuX, cpuW, true, $"{Fmt.N(Math.Round(s.CpuLoad))}%", "CPU", pal.Cpu, pal, CompactIcon.Cpu, valueBrush, dimBrush, mutedBrush,
+            DrawMetric(p, cpuX, cpuW, true, s.CpuLoadOk ? $"{Fmt.N(Math.Round(s.CpuLoad))}%" : "—", "CPU", pal.Cpu, pal, CompactIcon.Cpu, valueBrush, dimBrush, mutedBrush,
                 temps, s.CpuTempC.HasValue ? $"{Fmt.N(s.CpuTempC.Value)}°" : "—", s.CpuTempC.HasValue ? Painter.Br(Painter.TempColor(s.CpuTempC.Value)) : dimBrush);
         }
 

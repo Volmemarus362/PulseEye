@@ -65,6 +65,18 @@ public static class MetricCatalog
     public static readonly string[] DefaultDisabled = { nameof(MetricKind.GpuMemory), nameof(MetricKind.GpuPower), nameof(MetricKind.Ping) };
 }
 
+/// <summary>
+/// Запомненный пользователем выбор источника истории отчётов, когда сохранённые сессии нашлись
+/// сразу в нескольких каталогах. Действует только для того же профиля, пока набор каталогов
+/// с отчётами этого профиля не изменился.
+/// </summary>
+public sealed class ReportSourceChoice
+{
+    public Guid ProfileId { get; set; }
+    public string Directory { get; set; } = "";
+    public string Signature { get; set; } = "";
+}
+
 public sealed class AppSettings
 {
     /// <summary>Позиция левого верхнего угла окна в физических пикселях экрана.</summary>
@@ -92,6 +104,8 @@ public sealed class AppSettings
     public List<string> IgnoredSessionApps { get; set; } = new();
     /// <summary>Разрешить полностью прятать виджет в язычок у верхнего края монитора.</summary>
     public bool HideTongueEnabled { get; set; } = true;
+    /// <summary>Виджет полностью отключён: на экране остаётся только мини-полоска на панели задач.</summary>
+    public bool WidgetDisabled { get; set; } = false;
 
     // Последняя позиция язычка-закладки в экранных пикселях. null — место по умолчанию.
     public int? TongueLeft { get; set; }
@@ -174,6 +188,8 @@ public sealed class AppSettings
     public bool TaskbarStripCompact { get; set; } = false;
     /// <summary>Оформление мини-полоски: aurora | classic | mono | curve.</summary>
     public string TaskbarStripStyle { get; set; } = "aurora";
+    /// <summary>Брать палитру, фон и характер у активной темы виджета, сохраняя стиль полоски.</summary>
+    public bool TaskbarStripSyncWithWidget { get; set; } = false;
     /// <summary>Показатели мини-полоски на панели задач: cpu, gpu, ram, net, ping, fps.</summary>
     public List<string> TaskbarStripMetrics { get; set; } = TaskbarStripCatalog.DefaultEnabled();
 
@@ -189,6 +205,9 @@ public sealed class AppSettings
     /// <summary>Момент последнего сохранения профиля (UTC). По нему выбирается самый свежий файл:
     /// время изменения файла меняется при копировании, синхронизации и переустановке.</summary>
     public DateTime? SavedAtUtc { get; set; }
+    public Guid ProfileId { get; set; }
+    /// <summary>Выбор источника отчётов при конфликте каталогов (см. <see cref="ReportSourceChoice"/>).</summary>
+    public ReportSourceChoice? ReportSource { get; set; }
 
     public string LastCsvDirectory { get; set; } = "";
 
@@ -209,6 +228,12 @@ public sealed class AppSettings
         copy.CustomFanCurve = CustomFanCurve.Select(p => new FanCurvePointDto { TempC = p.TempC, Percent = p.Percent }).ToList();
         copy.TaskbarStripMetrics = new List<string>(TaskbarStripMetrics);
         copy.GameProfiles = GameProfiles.Select(p => p.Clone()).ToList();
+        copy.ReportSource = ReportSource == null ? null : new ReportSourceChoice
+        {
+            ProfileId = ReportSource.ProfileId,
+            Directory = ReportSource.Directory,
+            Signature = ReportSource.Signature,
+        };
         return copy;
     }
 
@@ -282,6 +307,12 @@ public sealed class AppSettings
         TaskbarStripStyle = (TaskbarStripStyle ?? "").Trim().ToLowerInvariant();
         if (TaskbarStripStyle is not ("aurora" or "classic" or "mono" or "curve")) TaskbarStripStyle = "aurora";
         TaskbarStripMetrics = TaskbarStripCatalog.Normalize(TaskbarStripMetrics);
+        // Пока виджет отключён, единственным видимым элементом остаётся мини-полоска.
+        if (WidgetDisabled)
+        {
+            HiddenToTongue = false;
+            TaskbarStripEnabled = true;
+        }
         PollIntervalMs = PollIntervalMs <= 0 ? 1000 : (int)Math.Clamp(Math.Round(PollIntervalMs / 250.0) * 250.0, 250, 2000);
         WindowWidth = ClampSize(WindowWidth, 140, 5000);
         WindowHeight = ClampSize(WindowHeight, 110, 5000);
@@ -417,6 +448,7 @@ public sealed class SensorSnapshot
     public double GpuClockMemMhz { get; set; }
     public double GpuClockMaxGraphicsMhz { get; set; }
     public double GpuClockMaxMemMhz { get; set; }
+    internal string GpuDeviceId { get; set; } = "";
     public double GpuPowerLimitW { get; set; }
     public double GpuPowerMinW { get; set; }
     public double GpuPowerMaxW { get; set; }
@@ -445,6 +477,8 @@ public sealed class SensorSnapshot
     public string CpuName { get; set; } = "";
     public double CpuLoad { get; set; }
     /// <summary>Загрузка ЦП действительно измерена (системный счётчик ответил), а не осталась нулём при отказе.</summary>
+    internal bool FpsRepeated { get; set; }
+    internal IReadOnlyList<ProcessUsage> AllProcesses { get; set; } = Array.Empty<ProcessUsage>();
     public bool CpuLoadOk { get; set; } = true;
     public double[] CpuCores { get; set; } = Array.Empty<double>();
     public double? CpuTempC { get; set; }

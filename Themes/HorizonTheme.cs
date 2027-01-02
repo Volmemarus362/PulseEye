@@ -335,9 +335,9 @@ public sealed class HorizonTheme : WidgetTheme
     {
         Target("gpu_load", s.GpuOk ? Fmt.Clamp(s.GpuLoad, 0, 100) : 0);
         Target("gpu_temp", s.GpuOk && s.GpuTemp > 0 ? s.GpuTemp : 0);
-        Target("cpu_load", Fmt.Clamp(s.CpuLoad, 0, 100));
+        Target("cpu_load", s.CpuLoadOk ? Fmt.Clamp(s.CpuLoad, 0, 100) : 0);
         Target("cpu_temp", s.CpuTempC.HasValue ? s.CpuTempC.Value : 0);
-        Target("ram_usage", Fmt.Clamp(s.RamLoadPercent, 0, 100));
+        Target("ram_usage", s.RamTotalGb > 0 ? Fmt.Clamp(s.RamLoadPercent, 0, 100) : 0);
         Target("vram", VramPercent(s));
 
         int n = CoreCount(s);
@@ -422,7 +422,7 @@ public sealed class HorizonTheme : WidgetTheme
                     break;
                 }
                 case TileKind.CpuLoad:
-                    DrawBigGauge(p, tile, "ЗАГРУЗКА CPU", "cpu_load", s.CpuLoad, 100, Sky, true, false, null, null);
+                    DrawBigGauge(p, tile, "ЗАГРУЗКА CPU", "cpu_load", s.CpuLoadOk ? s.CpuLoad : 0, 100, Sky, s.CpuLoadOk, false, null, s.CpuLoadOk ? null : "нет данных");
                     break;
                 case TileKind.CpuTemp:
                 {
@@ -435,7 +435,8 @@ public sealed class HorizonTheme : WidgetTheme
                 case TileKind.RamUsage:
                 {
                     string sub = Loc.Format("{0} / {1} ГБ", Fmt.N(s.RamUsedGb, "0.0"), Fmt.N(s.RamTotalGb, "0.0"));
-                    DrawBigGauge(p, tile, "ЗАНЯТО ОЗУ", "ram_usage", s.RamLoadPercent, 100, Violet, true, false, sub, null);
+                    bool ramOk = s.RamTotalGb > 0;
+                    DrawBigGauge(p, tile, "ЗАНЯТО ОЗУ", "ram_usage", ramOk ? s.RamLoadPercent : 0, 100, Violet, ramOk, false, ramOk ? sub : null, ramOk ? null : "нет данных");
                     break;
                 }
                 case TileKind.GpuMemory:
@@ -803,6 +804,12 @@ public sealed class HorizonTheme : WidgetTheme
     private void DrawCoresTile(Painter p, Tile t, SensorSnapshot s)
     {
         TileLabel(p, t, "ЗАГРУЗКА ПО ЯДРАМ", Sky, t.W - 150);
+        if (s.CpuCores.Length == 0)
+        {
+            p.DrawTextInkCentered("—", t.X + t.W / 2, t.Y + 46, 22, Painter.Br(Dim), FontWeights.SemiBold, "Bahnschrift");
+            p.DrawTextInkCentered("нет данных", t.X + t.W / 2, t.Y + 82, 8.3, Painter.Br(Muted), FontWeights.Medium, "Segoe UI");
+            return;
+        }
         int n = CoreCount(s);
         p.DrawTextRight(Loc.Format("{0} ПОТОКОВ · %", n), t.X + t.W - 14, t.Y + 13, 7.9, Painter.Br(Painter.WithAlpha(Muted, 200)), FontWeights.SemiBold, "Segoe UI");
 

@@ -12,7 +12,7 @@ Thanks for your interest in PulseEye! Bug reports, translations, documentation f
 ## Requirements
 
 - Windows 10/11 x64
-- [.NET SDK 9](https://dotnet.microsoft.com/download/dotnet/9.0)
+- [.NET SDK 10 LTS](https://dotnet.microsoft.com/download/dotnet/10.0)
 - [Inno Setup 6](https://jrsoftware.org/isinfo.php) — only for building the installer
 
 ## Build and test

@@ -66,6 +66,7 @@ public sealed class FanCommandRequest
     public string Cmd { get; set; } = "";
     public string? Channel { get; set; }
     public double? Percent { get; set; }
+    public string? DeviceId { get; set; }
     public double? Watts { get; set; }
     public List<FanTarget>? Targets { get; set; }
     public string? ClientVersion { get; set; }
@@ -112,7 +113,7 @@ internal static class FanCommandParser
 {
     private static readonly HashSet<string> AllowedProperties = new(StringComparer.Ordinal)
     {
-        "cmd", "channel", "percent", "watts", "targets", "clientVersion", "protocol", "auth",
+        "cmd", "channel", "percent", "watts", "deviceId", "targets", "clientVersion", "protocol", "auth",
     };
 
     private static readonly HashSet<string> TargetProperties = new(StringComparer.Ordinal) { "channel", "percent" };
@@ -262,6 +263,15 @@ internal static class FanCommandParser
             }
 
             var req = new FanCommandRequest { Cmd = cmd, ClientVersion = clientVersion, Protocol = protocol, Auth = auth };
+            if (props.TryGetValue("deviceId", out var id))
+            {
+                if (cmd != "gpu_power_limit" || id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: > 0 and <= 128 } uuid)
+                {
+                    error = "deviceId: invalid GPU identifier";
+                    return false;
+                }
+                req.DeviceId = uuid;
+            }
             if (cmd == "apply")
             {
                 if (!props.TryGetValue("targets", out var tg) || tg.ValueKind != JsonValueKind.Array)

@@ -391,6 +391,8 @@ internal sealed class FanHelperHost : IDisposable
                 lock (_gpuSync)
                 {
                     var gpu = _gpu ??= _gpuFactory();
+                    if (request.DeviceId != null && (gpu is not NvmlSensor nvml || !nvml.TryRead(out var reading) || reading.DeviceId != request.DeviceId))
+                        return BuildGpuResponse(request.Cmd, false, "Точный возврат лимита GPU невозможен");
                     res = request.Watts is > 0 ? gpu.SetPowerLimitWatts(request.Watts.Value) : gpu.ResetPowerLimitDefault();
                 }
                 return BuildGpuResponse(request.Cmd, res.Ok, res.Message);

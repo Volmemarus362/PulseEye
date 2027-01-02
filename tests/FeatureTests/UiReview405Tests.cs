@@ -69,6 +69,11 @@ internal static class UiReview405Tests
             var clearButton = FindVisibleButton(root, "Очистить историю");
             T.Check(clearButton != null && !clearButton.IsEnabled, "ui-review: clear-history is disabled with zero reports");
 
+            // Карточка обновлений на вкладке «Быстрые»: кнопка установки остаётся на месте, даже когда ставить нечего, — просто недоступна.
+            Show(7, 1100, 760);
+            var installButton = FindVisibleButton(root, "Установить обновление");
+            T.Check(installButton != null && !installButton.IsEnabled, "ui-review: update install button stays visible but disabled when there is no checked update");
+
             // Находка 3: «Вернуть авто» закреплена вне прокрутки и видна при 920×620.
             Show(4);
             var returnButton = FindVisibleButton(root, "Вернуть авто");

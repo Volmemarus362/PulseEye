@@ -10,6 +10,7 @@ namespace PulseEye.Services;
 public sealed class GpuReading
 {
     // --- Базовые поля (используются существующим UI) ---
+    public string DeviceId = "";
     public string Name = "";
     public double Load, TempC, MemUsedMb, MemTotalMb, PowerW, FanPercent, ClockMhz;
 
@@ -116,6 +117,7 @@ public sealed class NvmlSensor : IGpuFanDevice
     private bool _available;
     private GpuHealth _health = GpuHealth.Unavailable;
     private LocText _status;
+    private string _deviceId = "";
     private string _name = "";
     private string _driverVersion = "";
     private string _libraryPath = "";
@@ -220,6 +222,7 @@ public sealed class NvmlSensor : IGpuFanDevice
 
                 var g = new GpuReading
                 {
+                    DeviceId = _deviceId,
                     Name = _name,
                     TempC = temp,
                     Load = util.Gpu,
@@ -679,6 +682,10 @@ public sealed class NvmlSensor : IGpuFanDevice
         // Имя GPU и версия драйвера — необязательная диагностика, ошибки игнорируем.
         try
         {
+            _deviceId = "";
+            var uuid = new byte[128];
+            if (api.GetUuid?.Invoke(device, uuid, (uint)uuid.Length) == NvmlSuccess)
+                _deviceId = DecodeNullTerminated(uuid);
             var nameBuf = new byte[256];
             if (api.GetName(device, nameBuf, (uint)nameBuf.Length) == NvmlSuccess)
             {
@@ -968,6 +975,7 @@ public sealed class NvmlSensor : IGpuFanDevice
             Shutdown = shutdown!,
             GetCount = getCount!,
             GetHandle = getHandle!,
+            GetUuid = Export<DeviceGetNameFn>(library, "nvmlDeviceGetUUID"),
             GetName = getName!,
             GetTemperature = getTemperature!,
             GetUtilization = getUtilization!,
@@ -1167,6 +1175,7 @@ public sealed class NvmlSensor : IGpuFanDevice
         public ShutdownFn Shutdown = null!;
         public DeviceGetCountFn GetCount = null!;
         public DeviceGetHandleFn GetHandle = null!;
+        public DeviceGetNameFn? GetUuid;
         public DeviceGetNameFn GetName = null!;
         public DeviceGetTemperatureFn GetTemperature = null!;
         public DeviceGetUtilizationFn GetUtilization = null!;

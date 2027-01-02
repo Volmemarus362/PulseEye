@@ -40,17 +40,19 @@ internal static class StudioDense
                     items.Add(new(Loc.T("ГП · МОЩНОСТЬ"), s.GpuPowerW > 0 ? Loc.Format("{0} Вт", Fmt.N(s.GpuPowerW)) : "—", s.GpuPowerW > 0 ? k.Text : k.Dim, Painter.Col(251, 146, 60)));
                     break;
                 case MetricKind.CpuLoad:
-                    items.Add(new(Loc.T("ЦП · ЗАГРУЗКА"), Fmt.N(Math.Round(s.CpuLoad)) + "%", k.Text, k.Tone(1)));
+                    items.Add(new(Loc.T("ЦП · ЗАГРУЗКА"), s.CpuLoadOk ? Fmt.N(Math.Round(s.CpuLoad)) + "%" : "—", s.CpuLoadOk ? k.Text : k.Dim, k.Tone(1)));
                     break;
                 case MetricKind.CpuTemp:
                     items.Add(new(Loc.T("ЦП · ТЕМП."), s.CpuTempC.HasValue ? Fmt.N(s.CpuTempC.Value) + "°C" : "—", s.CpuTempC.HasValue ? Painter.TempColor(s.CpuTempC.Value) : k.Dim, k.Tone(1)));
                     break;
                 case MetricKind.CpuCores:
-                    double avg = s.CpuCores.Length > 0 ? s.CpuCores.Average() : s.CpuLoad;
-                    items.Add(new(Loc.T("ЦП · ЯДРА"), Fmt.N(Math.Round(avg)) + "%", k.Text, k.Horizon ? k.Accent2 : k.Tone(2), DenseVisual.Cores, s.CpuCores.Length > 0 ? s.CpuCores : null));
+                    bool hasCores = s.CpuCores.Length > 0;
+                    double avg = hasCores ? s.CpuCores.Average() : s.CpuLoad;
+                    bool coresKnown = hasCores || s.CpuLoadOk;
+                    items.Add(new(Loc.T("ЦП · ЯДРА"), coresKnown ? Fmt.N(Math.Round(avg)) + "%" : "—", coresKnown ? k.Text : k.Dim, k.Horizon ? k.Accent2 : k.Tone(2), DenseVisual.Cores, hasCores ? s.CpuCores : null));
                     break;
                 case MetricKind.RamUsage:
-                    items.Add(new(Loc.T("ОЗУ · ЗАНЯТО"), Fmt.N(Math.Round(s.RamLoadPercent)) + "%", k.Text, k.Tone(2)));
+                    items.Add(new(Loc.T("ОЗУ · ЗАНЯТО"), s.RamTotalGb > 0 ? Fmt.N(Math.Round(s.RamLoadPercent)) + "%" : "—", s.RamTotalGb > 0 ? k.Text : k.Dim, k.Tone(2)));
                     break;
                 case MetricKind.RamSpeed:
                     string sp = s.RamSpeedText.Replace(" MT/s", "", StringComparison.OrdinalIgnoreCase);

@@ -86,21 +86,31 @@ public sealed class PowerPlanJournal
     }
 
     /// <summary>Лимит мощности GPU до игры, в процентах от штатного; null — возвращать нечего.</summary>
-    public int? GpuPowerLimit
+    public int? GpuPowerLimit => ReadLimit()?.Percent;
+
+    internal PowerOrigin? ReadLimit()
     {
-        get
+        foreach (string path in _limitPaths)
         {
-            foreach (string path in _limitPaths)
+            try
             {
-                try
-                {
-                    if (File.Exists(path) && int.TryParse(File.ReadAllText(path), out int percent) && percent is > 0 and <= 200) return percent;
-                }
-                catch { }
+                if (!File.Exists(path)) continue;
+                string raw = File.ReadAllText(path);
+                if (int.TryParse(raw, out int legacy) && legacy is > 0 and <= 200)
+                    return new(legacy, 0, "");
+                var value = System.Text.Json.JsonSerializer.Deserialize<PowerOrigin>(raw);
+                if (value is { Milliwatts: > 0, Percent: >= 40 and <= 130, DeviceId.Length: > 0 })
+                    return value;
             }
-            return null;
+            catch { }
         }
+        return null;
     }
+
+    internal bool SaveLimit(PowerOrigin value) => value.Milliwatts == 0
+        ? TrySetGpuPowerLimit(value.Percent)
+        : _limitPath == null || TryWriteAtomic(_limitPath, System.Text.Json.JsonSerializer.Serialize(value));
+
 
     /// <summary>Запоминает исходный лимит (null — удаляет запись). false — журнал записать не удалось.</summary>
     public bool TrySetGpuPowerLimit(int? percent)
@@ -262,7 +272,28 @@ public sealed record ProfileAction(
     string? SetFanMode,
     int? SetGpuPowerLimitPercent,
     bool RestoreStockPowerLimit,
-    string? SetPowerPlan);
+    string? SetPowerPlan)
+{
+    internal PowerOrigin? Origin { get; init; }
+    internal bool Returning { get; init; }
+}
+
+internal sealed record PowerOrigin(int Percent, int Milliwatts, string DeviceId)
+{
+    internal static int Mw(double watts) => (int)Math.Round(watts * 1000);
+    internal bool Matches(SensorSnapshot s) => Milliwatts == 0
+        ? MonitorService.CurrentPowerLimitPercent(s) == Percent
+        : s.GpuDeviceId == DeviceId && Mw(s.GpuPowerLimitW) == Milliwatts;
+
+    internal bool CanReturn(SensorSnapshot s)
+    {
+        if (Percent is < 40 or > 130 || s.GpuPowerDefaultW <= 0) return false;
+        if (Milliwatts == 0) return true; // old percentage-only journal
+        double watts = Milliwatts / 1000.0;
+        return DeviceId == s.GpuDeviceId && watts >= s.GpuPowerDefaultW * .4 && watts <= s.GpuPowerDefaultW * 1.3
+            && s.GpuPowerMinW > 0 && s.GpuPowerMinW <= watts && watts <= s.GpuPowerMaxW;
+    }
+}
 
 /// <summary>
 /// Автоматические профили под игры:
@@ -304,9 +335,14 @@ public sealed class GameProfileService : IDisposable
     private bool _fanChanged;
     private string _prevFanMode = "auto";
     private bool _powerLimitChanged;
+    private PowerOrigin? _origin;
     private int? _prevPowerLimit;
     private int? _returningLimit;   // лимит уже возвращаем, но видеокарта его ещё не подтвердила
     private bool _recoverLimit;     // прошлый запуск оборвался посреди игры
+    private const int MaxReturnAttempts = 3;
+    private static readonly TimeSpan ReturnRetryDelay = TimeSpan.FromSeconds(5);
+    private int _returnAttempts;    // сколько команд возврата лимита уже выдано с начала цикла возврата
+    private DateTime _nextReturnAttemptUtc = DateTime.MinValue;
     private bool _planChanged;
     private Guid _prevPlan, _appliedPlan;
     private bool _planRestoreWarned;
@@ -330,7 +366,8 @@ public sealed class GameProfileService : IDisposable
         _currentFanMode = currentFanMode;
         _journal = journal ?? new PowerPlanJournal(null);
         _journal.RecoverAfterCrash(_power);
-        _returningLimit = _journal.GpuPowerLimit;
+        _origin = _journal.ReadLimit();
+        _returningLimit = _origin?.Percent;
         _recoverLimit = _returningLimit.HasValue;
     }
 
@@ -341,19 +378,48 @@ public sealed class GameProfileService : IDisposable
     private ProfileAction? TrackReturningLimitLocked(SensorSnapshot snapshot)
     {
         if (_returningLimit is not int before || MonitorService.CurrentPowerLimitPercent(snapshot) is not int now) return null;
-        bool recover = _recoverLimit;
-        _recoverLimit = false;
-        // После перезагрузки видеокарта сама возвращается к 100% — тогда восстанавливать нечего.
-        if (Math.Abs(now - before) <= 1 || recover && now == 100)
+        if (_origin == null || !_origin.CanReturn(snapshot))
         {
-            ConfirmPowerLimitReturned();
+            _warning = "Точный возврат лимита GPU невозможен";
             return null;
         }
-        return recover ? new ProfileAction(false, "", LocText.Empty, null, null, null, before == 100 ? null : before, before == 100, null) : null;
+        // После перезагрузки видеокарта сама возвращается к 100% — тогда восстанавливать нечего.
+        // Совпадение с сохранённым значением — только точное (устройство и мВт), без округления процентов.
+        if (_origin.Matches(snapshot) || _recoverLimit && now == 100)
+        {
+            ClearPowerJournal();
+            return null;
+        }
+        // Возврат не подтверждён: повторяем ограниченное число раз с паузой, каждый раз сверяясь со свежим снимком.
+        DateTime nowUtc = _clock();
+        if (nowUtc < _nextReturnAttemptUtc) return null;
+        if (_returnAttempts >= MaxReturnAttempts)
+        {
+            if (_warning.IsEmpty) _warning = "Не удалось вернуть лимит мощности GPU — PulseEye попробует снова при следующем запуске.";
+            return null;
+        }
+        _returnAttempts++;
+        _nextReturnAttemptUtc = nowUtc + ReturnRetryDelay;
+        return ReturnPowerActionLocked(before, _origin);
     }
 
+    private static ProfileAction ReturnPowerActionLocked(int before, PowerOrigin origin) =>
+        new(false, "", LocText.Empty, null, null, null, before == 100 ? null : before, before == 100, null)
+        { Origin = origin, Returning = true };
+
     /// <summary>Лимит мощности вернулся к значению до игры: помнить его больше не нужно.</summary>
+    // Compatibility for callers with no readback. They cannot acknowledge a versioned journal.
     public void ConfirmPowerLimitReturned()
+    {
+        lock (_sync) { if (_origin?.Milliwatts == 0) ClearPowerJournal(); }
+    }
+
+    internal void ConfirmReadback(PowerOrigin? origin)
+    {
+        lock (_sync) { if (origin != null && origin == _origin) ClearPowerJournal(); }
+    }
+
+    private void ClearPowerJournal()
     {
         lock (_sync)
         {
@@ -364,6 +430,10 @@ public sealed class GameProfileService : IDisposable
                 return;
             }
             _returningLimit = null;
+            _origin = null;
+            _returnAttempts = 0;
+            _nextReturnAttemptUtc = DateTime.MinValue;
+            _recoverLimit = false;
         }
     }
 
@@ -441,7 +511,7 @@ public sealed class GameProfileService : IDisposable
             if (powerLimit)
             {
                 _powerLimitChanged = _recoverLimit = false;
-                ConfirmPowerLimitReturned();
+                ClearPowerJournal();
             }
         }
     }
@@ -452,7 +522,16 @@ public sealed class GameProfileService : IDisposable
         lock (_sync)
         {
             _closed = true;
-            return RestoreLocked();
+            var restore = RestoreLocked();
+            if (restore != null) return restore;
+            // Выход из программы — последняя попытка вернуть лимит, который не подтвердил ни профиль, ни прошлый запуск.
+            if (_returningLimit is int before && _origin != null)
+            {
+                _returnAttempts++;
+                _nextReturnAttemptUtc = _clock() + ReturnRetryDelay;
+                return ReturnPowerActionLocked(before, _origin);
+            }
+            return null;
         }
     }
 
@@ -583,14 +662,23 @@ public sealed class GameProfileService : IDisposable
                         // Исходный лимит неизвестен: подменять его 100% нельзя, иначе после игры останется чужое значение.
                         _warning = new LocText("Видеокарта не сообщает лимит мощности");
                     }
-                    else if (!_journal.TrySetGpuPowerLimit(before))
+                    else if (before is < 40 or > 130 || (s!.GpuOk && string.IsNullOrWhiteSpace(s.GpuDeviceId))
+                        || !(_origin ??= new PowerOrigin(before, s.GpuDeviceId.Length == 0 ? 0 : PowerOrigin.Mw(s.GpuPowerLimitW), s.GpuDeviceId)).CanReturn(s))
                     {
+                        if (_returningLimit == null) _origin = null;
+                        _warning = "Точный возврат лимита GPU невозможен";
+                    }
+                    else if (!_journal.SaveLimit(_origin))
+                    {
+                        if (_returningLimit == null) _origin = null;
                         _warning = new LocText("Не удалось записать журнал восстановления — изменение не применено.");
                     }
                     else
                     {
                         _prevPowerLimit = before;
                         _returningLimit = null;
+                        _returnAttempts = 0;
+                        _nextReturnAttemptUtc = DateTime.MinValue;
                         _powerLimitChanged = true;
                         powerLimit = wanted;
                     }
@@ -598,7 +686,7 @@ public sealed class GameProfileService : IDisposable
                 else if (_prevPowerLimit is int before)
                 {
                     // Журнал обязан быть на диске до любой команды лимита: если файл пропал, пишем его снова.
-                    if (_journal.GpuPowerLimit == before || _journal.TrySetGpuPowerLimit(before)) powerLimit = wanted;
+                    if (_origin != null && _origin.CanReturn(s!) && (_journal.ReadLimit() == _origin || _journal.SaveLimit(_origin))) powerLimit = wanted;
                     else _warning = new LocText("Не удалось записать журнал восстановления — изменение не применено.");
                 }
             }
@@ -606,6 +694,9 @@ public sealed class GameProfileService : IDisposable
             {
                 _powerLimitChanged = false;
                 _returningLimit = _prevPowerLimit;
+                // Первая попытка возврата уходит этим же действием, дальше — ограниченные повторы.
+                _returnAttempts = 1;
+                _nextReturnAttemptUtc = _clock() + ReturnRetryDelay;
                 if (_prevPowerLimit is int before && before != 100) powerLimit = before;
                 else stockLimit = true;
             }
@@ -614,7 +705,7 @@ public sealed class GameProfileService : IDisposable
         string? plan = null;
         if (switched || _target.WindowsPowerPlan != old.WindowsPowerPlan) plan = SwitchPowerPlanLocked(_target.WindowsPowerPlan);
 
-        return new ProfileAction(p != null, _activeGame ?? "", _activeProfileName, compact, clickThrough, fanMode, powerLimit, stockLimit, plan);
+        return new ProfileAction(p != null, _activeGame ?? "", _activeProfileName, compact, clickThrough, fanMode, powerLimit, stockLimit, plan) { Origin = _origin, Returning = !_powerLimitChanged };
     }
 
     private string? SwitchPowerPlanLocked(string planKey)

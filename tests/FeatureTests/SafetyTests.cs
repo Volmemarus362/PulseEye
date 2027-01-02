@@ -33,6 +33,8 @@ internal static class SafetyTests
         T.Run(UpdateHardening);
         T.Run(Profiles);
         T.Run(Texts);
+        T.Run(Firewall);
+        T.Run(AutoStartSwitchTests);
         T.Run(() => WebPanel().GetAwaiter().GetResult());
     }
 
@@ -763,7 +765,61 @@ internal static class SafetyTests
             && UpdateService.IsTrustedDownloadUrl("https://objects.githubusercontent.com/x"), "update: our releases are trusted");
         T.Check(new[] { "http://github.com/Volmemarus362/PulseEye/x", "https://github.com/other/PulseEye/x", "https://github.com.evil.test/Volmemarus362/PulseEye/x",
             "https://evil.test/github.com", "https://objects.githubusercontent.com.evil.test/x", "file:///c:/x.exe", "", null }.All(u => !UpdateService.IsTrustedDownloadUrl(u)), "update: other addresses are refused");
+
+        // AppId в коде и в установщике должен совпадать: по нему копия в Program Files узнаётся и без unins*.exe.
+        string iss = Path.Combine(SourceRoot(), "installer", "PulseEye.iss");
+        T.Check(File.Exists(iss) && File.ReadAllText(iss).Contains("AppId={" + UpdateService.InstallerAppId),
+            "update: installer AppId matches UpdateService.InstallerAppId");
+
+        // Копия без unins*.exe и без записи в реестре — не установленная; unins000.exe рядом с exe делает её установленной.
+        string plain = Path.Combine(Path.GetTempPath(), "PulseEye-installed-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(plain);
+            T.Check(!UpdateService.IsInstalledCopy(plain), "update: a folder without an uninstaller and registry entry is not an installed copy");
+            File.WriteAllText(Path.Combine(plain, "unins001.exe"), "");
+            T.Check(UpdateService.IsInstalledCopy(plain), "update: an uninstaller next to the exe marks the copy as installed");
+        }
+        finally { try { Directory.Delete(plain, true); } catch { } }
+
+        // Пункт 05: сохранение области и каталога тихого обновления. Запись реестра имитируется подменой
+        // поиска InstallLocation; реальная установка в этих проверках не выполняется.
+        string pf = Path.Combine("C:\\", "Program Files");
+        string allUsersDir = Path.Combine(pf, "PulseEye");
+        string currentUserDir = Path.Combine("C:\\Users", "Иван Петров", "AppData", "Local", "Programs", "PulseEye");
+        string scoopDir = Path.Combine("C:\\Users", "Иван Петров", "scoop", "apps", "pulseeye", "current");
+        T.Check(File.ReadAllText(iss).Contains("PrivilegesRequiredOverridesAllowed=dialog commandline"),
+            "update 05: installer accepts /CURRENTUSER and /ALLUSERS from the command line");
+        string? allUsersScope = UpdateService.InstallScope(allUsersDir + "\\",
+            (hive, view) => hive == RegistryHive.LocalMachine && view == RegistryView.Registry64 ? allUsersDir.ToUpperInvariant() + "\\" : null);
+        T.Check(allUsersScope == "/ALLUSERS" && UpdateService.ResolveInstallDestination(allUsersScope, allUsersDir + "\\") == allUsersDir,
+            "update 05: all-users install keeps /ALLUSERS and its own directory");
+        string? currentUserScope = UpdateService.InstallScope(currentUserDir,
+            (hive, view) => hive == RegistryHive.CurrentUser && view == RegistryView.Registry64 ? currentUserDir + "\\" : null);
+        T.Check(currentUserScope == "/CURRENTUSER" && UpdateService.ResolveInstallDestination(currentUserScope, currentUserDir) == currentUserDir
+            && currentUserDir.Contains(' ') && currentUserDir.Any(c => c > 127),
+            "update 05: per-user install with spaces and Cyrillic keeps /CURRENTUSER and its directory");
+        T.Check(UpdateService.InstallScope(currentUserDir,
+                (hive, view) => hive == RegistryHive.CurrentUser && view == RegistryView.Registry32 ? currentUserDir : null) == "/CURRENTUSER",
+            "update 05: a per-user entry in the 32-bit registry view is recognized too");
+        T.Check(UpdateService.InstallScope(allUsersDir, (hive, _) => hive == RegistryHive.LocalMachine ? Path.Combine("C:\\", "Games", "PulseEye") : null) == null
+            && UpdateService.InstallScope(allUsersDir, (hive, _) => hive == RegistryHive.LocalMachine ? allUsersDir + "-old" : null) == null,
+            "update 05: a registry entry for another directory (including a prefix) does not claim the copy");
+        T.Check(UpdateService.InstallScope(allUsersDir, (_, _) => null) == null
+            && UpdateService.ResolveInstallScope(null) == "/ALLUSERS"
+            && UpdateService.ResolveInstallDestination(null, scoopDir, pf) == allUsersDir
+            && UpdateService.ResolveInstallScope(currentUserScope) == "/CURRENTUSER",
+            "update 05: ZIP/Scoop copy goes to /ALLUSERS Program Files\\PulseEye, not over its own folder");
+        T.Check(UpdateService.TrimDirectory("D:\\") == "D:\\" && UpdateService.TrimDirectory(allUsersDir + "\\") == allUsersDir,
+            "update 05: trimming a directory keeps the drive root intact");
+        T.Check(UpdateService.InstallScope(allUsersDir,
+                (hive, view) => hive == RegistryHive.LocalMachine && view == RegistryView.Registry64 ? allUsersDir
+                    : hive == RegistryHive.CurrentUser ? allUsersDir : null) == "/ALLUSERS",
+            "update 05: an all-users entry wins over a stray current-user entry for the same directory");
     }
+
+    private static string SourceRoot([System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
 
     private static void UpdateHardening()
     {
@@ -789,6 +845,9 @@ internal static class SafetyTests
             "update: the script hashes the file while holding it open and only then starts it");
         T.Check(script.Contains("$lock.Dispose(); $lock = $null") && script.Contains("if ($lock) { $lock.Dispose() }"),
             "update: the file is unlocked after the process starts and on any failure");
+        T.Check(script.Contains("'/DIR=\"' + $env:PULSEEYE_UPDATE_DIR + '\"'") && script.Contains("$env:PULSEEYE_UPDATE_SCOPE")
+            && script.Contains("'--update-failed'") && script.Contains("$ok = $p.ExitCode -eq 0"),
+            "update 05: the script passes the quoted /DIR and the install scope, and relaunches with --update-failed after a failed setup");
     }
 
     private sealed class FakeFanHardware : IFanHardware
@@ -1237,5 +1296,100 @@ internal static class SafetyTests
             for (int i = 0; i < 15; i++) await Get("/api/snapshot?token=654321");
             T.Check(await Get("/api/snapshot?token=123456") == HttpStatusCode.OK, "web: an old tab repeating the previous PIN does not lock the address out");
         }
+    }
+
+    private static void AutoStartSwitchTests()
+    {
+        // Успешное включение и выключение: запись Windows и профиль меняются вместе.
+        bool os = false, desired = false, saved = false;
+        var log = new List<string>();
+        bool Ok(bool v, out LocText err) { err = LocText.Empty; os = v; return true; }
+        var on = AutoStartSwitch.Apply(true, () => os, Ok, v => desired = v, () => { saved = true; return true; }, () => "", log.Add);
+        T.Check(on.Ok && os && desired && saved && log.Count == 1, "autostart: enabling writes Windows and the profile together");
+        var off = AutoStartSwitch.Apply(false, () => os, Ok, v => desired = v, () => true, () => "", log.Add);
+        T.Check(off.Ok && !os && !desired && log.Count == 2, "autostart: disabling is the same single operation");
+
+        // Запись Windows не удалась после частичного изменения — прежнее состояние возвращается,
+        // профиль не меняется, причина отказа доступна пользователю.
+        os = false; desired = false;
+        int setCalls = 0;
+        bool WriteThenFail(bool v, out LocText err)
+        {
+            err = new LocText("Ошибка записи автозапуска");
+            os = v;
+            setCalls++;
+            return setCalls != 1;
+        }
+        var failed = AutoStartSwitch.Apply(true, () => os, WriteThenFail, v => desired = v, () => true, () => "", _ => { });
+        T.Check(!failed.Ok && failed.ExitCode == 1 && !failed.Applied && failed.RolledBack && !os && !desired
+            && failed.Error.Key == "Ошибка записи автозапуска",
+            "autostart: a failed Windows write rolls back a partial change and keeps the profile unchanged");
+
+        // Откат тоже не удался — состояние не скрывается: профиль отражает то, что реально в Windows.
+        os = false; desired = false;
+        bool StuckOn(bool v, out LocText err)
+        {
+            err = new LocText("Ошибка записи автозапуска");
+            os = true;
+            return false;
+        }
+        var stuck = AutoStartSwitch.Apply(true, () => os, StuckOn, v => desired = v, () => true, () => "", _ => { });
+        T.Check(!stuck.Ok && !stuck.Applied && !stuck.RolledBack && os && desired,
+            "autostart: a failed rollback is reported and the in-memory state matches the real Windows entry");
+        os = false;
+
+        // Профиль не сохранился (каталог недоступен, файл занят) — запись Windows возвращается,
+        // иначе следующий запуск молча отменил бы выбор пользователя.
+        var saveFail = AutoStartSwitch.Apply(true, () => os, Ok, v => desired = v, () => false, () => "Каталог недоступен", _ => { });
+        T.Check(saveFail.ExitCode == 1 && saveFail.Applied && saveFail.RolledBack && !os && !desired
+            && saveFail.Error.Key == "Не удалось сохранить настройки: {0}"
+            && saveFail.Error.Args.Any(a => Equals(a, "Каталог недоступен")),
+            "autostart: a profile save failure rolls back the Windows entry and reports the reason");
+
+        // И откат записи не удался — честный код возврата и фактическое состояние в памяти.
+        os = false; desired = false;
+        int rollbackCalls = 0;
+        bool FailsOnRollback(bool v, out LocText err)
+        {
+            err = LocText.Empty;
+            rollbackCalls++;
+            if (!v) return false;
+            os = true;
+            return true;
+        }
+        var worst = AutoStartSwitch.Apply(true, () => os, FailsOnRollback, v => desired = v, () => false, () => "Занято", _ => { });
+        T.Check(worst.ExitCode == 1 && !worst.RolledBack && os && desired && rollbackCalls == 2,
+            "autostart: when both the profile save and the rollback fail the result says so");
+
+        string iss = File.ReadAllText(Path.Combine(SourceRoot(), "installer", "PulseEye.iss"));
+        T.Check(iss.Contains("function SyncAutostart") && iss.Contains("CurStepChanged") && iss.Contains("AutostartSyncFailed")
+            && !iss.Contains("Parameters: \"--installer-startup-on\""),
+            "autostart: the installer applies the task through code and reports a failure");
+    }
+
+    private static void Firewall()
+    {
+        const string exe = @"C:\Apps\PulseEye\PulseEye.exe";
+        static string Rule(string profile, string program, string port, string remote) =>
+            "{\"Enabled\":\"True\",\"Direction\":\"Inbound\",\"Action\":\"Allow\",\"Profile\":\"" + profile +
+            "\",\"Program\":\"" + program.Replace("\\", "\\\\") + "\",\"LocalPort\":\"" + port +
+            "\",\"RemoteAddress\":" + remote + "}";
+        static bool Match(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return LanFirewallService.RuleMatches(doc.RootElement, exe, 9845);
+        }
+        T.Check(Match(Rule("Domain, Private, Public", exe, "9845", "[\"LocalSubnet\"]")),
+            "firewall: a rule for all three profiles also covers a Public (home Wi-Fi default) network");
+        T.Check(!Match(Rule("Domain, Private", exe, "9845", "[\"LocalSubnet\"]")),
+            "firewall: a legacy Domain/Private rule is not enough on a Public network");
+        T.Check(!Match(Rule("Public", exe, "9845", "[\"LocalSubnet\"]")),
+            "firewall: a rule without Private/Domain is rejected");
+        T.Check(!Match(Rule("Domain, Private, Public", @"C:\Other\App.exe", "9845", "[\"LocalSubnet\"]")),
+            "firewall: a rule for another program is rejected");
+        T.Check(!Match(Rule("Domain, Private, Public", exe, "9846", "[\"LocalSubnet\"]")),
+            "firewall: a rule for another port is rejected");
+        T.Check(!Match(Rule("Domain, Private, Public", exe, "9845", "[\"192.168.0.0/24\"]")),
+            "firewall: a subnet-wide rule outside LocalSubnet is rejected");
     }
 }

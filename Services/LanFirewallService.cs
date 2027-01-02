@@ -8,7 +8,8 @@ namespace PulseEye.Services;
 
 /// <summary>
 /// Разрешает входящие подключения к веб-панели только для процесса PulseEye и только на выбранный TCP-порт.
-/// Без правила брандмауэра Windows (особенно в профиле «Общедоступная сеть») телефон бесконечно ждёт ответа.
+/// Без правила брандмауэра Windows (особенно в профиле «Общедоступная сеть») телефон бесконечно ждёт ответа,
+/// поэтому правило покрывает все три профиля: Windows по умолчанию помечает домашние Wi-Fi как общедоступные.
 /// Чтение правила работает без прав администратора; добавление — одноразовый запрос UAC.
 /// </summary>
 public static class LanFirewallService
@@ -31,10 +32,11 @@ public static class LanFirewallService
     {
         if (exe == null)
             return $"advfirewall firewall show rule name=\"{RuleName(port)}\" verbose";
-        // Only trusted local networks. The panel is unencrypted HTTP, so it must never be
-        // reachable from public Wi-Fi networks or routed subnets.
+        // Only the local subnet: the panel stays unreachable from routed networks. All three profiles
+        // (including Public) are covered because Windows marks new home Wi-Fi networks as Public by default
+        // and otherwise silently blocks every phone connection.
         return $"advfirewall firewall add rule name=\"{RuleName(port)}\" dir=in action=allow " +
-               $"program=\"{exe}\" protocol=TCP localport={port} profile=private,domain " +
+               $"program=\"{exe}\" protocol=TCP localport={port} profile=private,domain,public " +
                "remoteip=localsubnet enable=yes";
     }
 
@@ -97,16 +99,17 @@ public static class LanFirewallService
         return v.ToString();
     }
 
-    private static bool RuleMatches(JsonElement rule, string exe, int port)
+    /// <summary>Правило действительно только если оно покрывает все профили сети: Public, Private и Domain.</summary>
+    public static bool RuleMatches(JsonElement rule, string exe, int port)
     {
         // Не доверять правилу только по имени: широкая старая правило или правило для другой программы не подходят.
         if (!string.Equals(Text(rule, "Enabled"), "True", StringComparison.OrdinalIgnoreCase)) return false;
         if (!string.Equals(Text(rule, "Direction"), "Inbound", StringComparison.OrdinalIgnoreCase)) return false;
         if (!string.Equals(Text(rule, "Action"), "Allow", StringComparison.OrdinalIgnoreCase)) return false;
         string profile = Text(rule, "Profile");
-        if (profile.IndexOf("Public", StringComparison.OrdinalIgnoreCase) >= 0) return false;
-        if (profile.IndexOf("Private", StringComparison.OrdinalIgnoreCase) < 0 &&
-            profile.IndexOf("Domain", StringComparison.OrdinalIgnoreCase) < 0) return false;
+        if (profile.IndexOf("Public", StringComparison.OrdinalIgnoreCase) < 0) return false;
+        if (profile.IndexOf("Private", StringComparison.OrdinalIgnoreCase) < 0) return false;
+        if (profile.IndexOf("Domain", StringComparison.OrdinalIgnoreCase) < 0) return false;
         if (!string.Equals(Text(rule, "Program"), exe, StringComparison.OrdinalIgnoreCase)) return false;
         if (!string.Equals(Text(rule, "LocalPort"), port.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)) return false;
         if (!rule.TryGetProperty("RemoteAddress", out var remote)) return false;

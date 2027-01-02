@@ -124,6 +124,13 @@ public static class GameSessionDetector
         return result;
     }
 
+    internal static bool AllowedInHistory(string app)
+    {
+        string name = ExeName(app);
+        return name.Length > 0 && !FpsTracker.IsKnownNonGame(name) && !ExtraNonGames.Contains(name)
+            && (KnownGames.Contains(name) || !LooksLikeUtility(name));
+    }
+
     private static bool Classify(string key)
     {
         try

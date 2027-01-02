@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private Point? _pendingAnchorScreen;
     private bool _resizeActive;
     private bool _closing;
+    private bool _widgetDisabledHidden;
     private TongueWindow? _tongue;
 
     public event Action? SettingsRequested;
@@ -68,6 +69,7 @@ public partial class MainWindow : Window
         _lastThemeId = _theme.Id;
         _lastCompact = settings.Compact;
         _lastScale = settings.Scale;
+        _widgetDisabledHidden = settings.WidgetDisabled;
         InitializeComponent();
         Opacity = 0;
 
@@ -89,10 +91,12 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closed += OnClosed;
+        if (_widgetDisabledHidden) new WindowInteropHelper(this).EnsureHandle();
     }
 
     private void OnSnapshotUpdated(SensorSnapshot snapshot)
     {
+        if (_widgetDisabledHidden) return;
         if (Dispatcher.CheckAccess())
         {
             View.UpdateData(snapshot, _settings, _theme);
@@ -152,6 +156,13 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
+            if (_settings.WidgetDisabled)
+            {
+                _widgetDisabledHidden = true;
+                Opacity = 0;
+                if (IsVisible) Hide();
+                return;
+            }
             UpdateLayout();
             PositionWindow(forceDefault: false);
             KeepOutOfTaskbar();
@@ -413,7 +424,7 @@ public partial class MainWindow : Window
     /// <summary>Полностью спрятать виджет; у верхнего края монитора остаётся только маленький язычок.</summary>
     public void HideToTongue()
     {
-        if (_closing || _hwnd == IntPtr.Zero || !_settings.HideTongueEnabled || _settings.HiddenToTongue) return;
+        if (_closing || _settings.WidgetDisabled || _hwnd == IntPtr.Zero || !_settings.HideTongueEnabled || _settings.HiddenToTongue) return;
         if (!Native.GetWindowRect(_hwnd, out var r)) return;
         _settings.WindowLeft = r.Left;
         _settings.WindowTop = r.Top;
@@ -434,7 +445,7 @@ public partial class MainWindow : Window
     /// <summary>Вернуть виджет из язычка: прежняя позиция, размеры и формат сохранены.</summary>
     public void RestoreFromTongue()
     {
-        if (_closing) return;
+        if (_closing || _settings.WidgetDisabled) return;
         bool wasHidden = _settings.HiddenToTongue;
         _tongue?.Hide();
         _settings.HiddenToTongue = false;
@@ -460,8 +471,59 @@ public partial class MainWindow : Window
     /// <summary>Переключить полное скрытие из меню трея.</summary>
     public void ToggleHiddenFromTray()
     {
+        if (_settings.WidgetDisabled) return;
         if (_settings.HiddenToTongue) RestoreFromTongue();
         else HideToTongue();
+    }
+
+    /// <summary>Полностью спрятать виджет, пока функция «Отключить виджет» включена.</summary>
+    public void HideForWidgetDisabled()
+    {
+        if (_closing) return;
+        _widgetDisabledHidden = true;
+        _settings.HiddenToTongue = false;
+        _tongue?.Hide();
+        _animationTimer.Stop();
+        Opacity = 0;
+        if (IsVisible) Hide();
+    }
+
+    /// <summary>Показать или скрыть виджет вслед за настройкой WidgetDisabled, не трогая язычок и остальные режимы.</summary>
+    public void SyncWidgetVisibility()
+    {
+        if (_closing) return;
+        if (_settings.WidgetDisabled)
+        {
+            if (!_widgetDisabledHidden || IsVisible) HideForWidgetDisabled();
+            return;
+        }
+        if (!_widgetDisabledHidden && (_positioned || IsVisible)) return;
+        if (_widgetDisabledHidden || !_positioned)
+        {
+            _widgetDisabledHidden = false;
+            _settings.HiddenToTongue = false;
+            if (!_positioned)
+            {
+                Opacity = 0;
+                Show();
+                return;
+            }
+            if (!IsVisible) Show();
+            Opacity = 0;
+            if (_hwnd == IntPtr.Zero) return;
+            _theme = ThemeRegistry.For(_settings);
+            _lastFormat = _settings.Format;
+            _lastThemeId = _theme.Id;
+            _lastCompact = _settings.Compact;
+            _lastScale = _settings.Scale;
+            View.UpdateData(_monitor.Latest, _settings, _theme);
+            SyncAnimationTimer();
+            ApplyExtendedStyles();
+            UpdateLayout();
+            PositionWindow(forceDefault: false);
+            Opacity = 1;
+            _positioned = true;
+        }
     }
 
     /// <summary>
@@ -578,6 +640,11 @@ public partial class MainWindow : Window
     public void RefreshFromSettings(bool restorePosition = false)
     {
         RegisterConfiguredHotkeys();
+        if (_settings.WidgetDisabled)
+        {
+            HideForWidgetDisabled();
+            return;
+        }
         if (_settings.HiddenToTongue)
         {
             // Пока окно спрятано, меняем только оформление язычка; позицию окна не трогаем.

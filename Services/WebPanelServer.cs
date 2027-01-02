@@ -183,6 +183,7 @@ public sealed class WebPanelServer : IDisposable
         {
             listener = _listener;
             cts = _cts;
+            Volatile.Write(ref _latestJson, "{}");
             _listener = null;
             _cts = null;
             _startError = LocText.Empty;
@@ -200,9 +201,15 @@ public sealed class WebPanelServer : IDisposable
     /// <summary>Публикует свежий снимок датчиков в JSON API и неблокирующе рассылает всем подключённым WebSocket-клиентам.</summary>
     public void PublishSnapshot(SensorSnapshot s)
     {
-        if (!IsRunning) return;
+        CancellationTokenSource? generation;
+        lock (_sync) generation = _cts;
+        if (generation == null) return;
         string json = SerializeSnapshot(s);
-        Volatile.Write(ref _latestJson, json);
+        lock (_sync)
+        {
+            if (_cts != generation) return;
+            Volatile.Write(ref _latestJson, json);
+        }
         if (_wsClients.IsEmpty) return;
 
         byte[] frame = EncodeWebSocketTextFrame(json);
@@ -282,7 +289,7 @@ public sealed class WebPanelServer : IDisposable
             {
                 name = s.CpuName,
                 ok = s.CpuLoadOk,
-                load = Math.Round(s.CpuLoad, 1),
+                load = s.CpuLoadOk ? Math.Round(s.CpuLoad, 1) : (double?)null,
                 loadOk = s.CpuLoadOk,
                 temp = s.CpuTempC,
                 tempOk = s.CpuTempC.HasValue,
@@ -291,7 +298,7 @@ public sealed class WebPanelServer : IDisposable
             ram = new
             {
                 ok = s.RamTotalGb > 0,
-                load = Math.Round(s.RamLoadPercent, 1),
+                load = s.RamTotalGb > 0 ? Math.Round(s.RamLoadPercent, 1) : (double?)null,
                 usedGb = Math.Round(s.RamUsedGb, 1),
                 totalGb = Math.Round(s.RamTotalGb, 1),
                 speed = s.RamSpeedText,
@@ -315,7 +322,7 @@ public sealed class WebPanelServer : IDisposable
                 upMbps = s.NetUpMbps,
                 adapter = s.NetAdapterName,
                 pingOk = s.PingOk,
-                pingMs = s.PingMs,
+                pingMs = s.PingOk ? s.PingMs : null,
                 jitterMs = s.JitterMs,
                 lossPct = s.PingOk ? s.PacketLossPercent : (double?)null,
                 host = s.PingHost,

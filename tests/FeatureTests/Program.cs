@@ -7,6 +7,253 @@ using PulseEye.Services.Fans;
 
 static void Check(bool condition, string name) => T.Check(condition, name);
 
+{
+    var t = DateTime.UtcNow;
+    var dir = System.IO.Directory.CreateTempSubdirectory().FullName;
+    try
+    {
+        const string game = "ExampleIndie2027";
+        GameSessionDetector.Cache[game] = (GameSessionDetector.IsLikelyGameName(game, @"D:\Games\ExampleIndie2027.exe"), long.MaxValue);
+        foreach (string app in new[] { game, "cs2" })
+        {
+            var sessions = new SessionAnalyzer(dataDirectory: dir);
+            for (int i = 0; i <= 35; i++) sessions.AddFpsSnapshot(t.AddSeconds(i), 80, app);
+            sessions.EndSession();
+            Check(new SessionAnalyzer(dataDirectory: dir).GetReports().Any(x => x.AppName == game), "indie survives restart after " + app);
+        }
+        var first = new SessionReport { AppName = "cs2", DurationSeconds = 60, StutterCount = 1 };
+        var second = new SessionReport { AppName = "cs2", DurationSeconds = 3600, StutterCount = 10 };
+        Check(SessionComparer.CompareParts(first, second).Last().Tone == SessionVerdictTone.Better, "A/B uses rate, not raw count");
+        // Пункт 16: троттлинг в A/B оценивается по доле времени под ограничением, а не по числу эпизодов.
+        var shortHeavy = new SessionReport { AppName = "cs2", DurationSeconds = 600, ThrottleEvents = 2, ThrottleSeconds = 30 };
+        var longLight = new SessionReport { AppName = "cs2", DurationSeconds = 3600, ThrottleEvents = 5, ThrottleSeconds = 36 };
+        Check(shortHeavy.ThrottleTimeSharePercent is double sh && Math.Abs(sh - 5) < 0.001, "throttle share is percent of session time");
+        var throttle = SessionComparer.CompareThrottle(shortHeavy, longLight);
+        Check(throttle is { Tone: SessionVerdictTone.Better } && Math.Abs(throttle.DeltaPercentPoints + 4.0) < 0.05,
+            "throttle verdict uses time share: more events but lower share is better");
+        Check(SessionComparer.CompareThrottle(shortHeavy, new SessionReport { AppName = "cs2", DurationSeconds = 3600, ThrottleEvents = 2, ThrottleSeconds = 30 })?.Tone == SessionVerdictTone.Better,
+            "same throttle events over a longer session is better");
+        Check(SessionComparer.CompareParts(shortHeavy, longLight).Any(p => p.Tone == SessionVerdictTone.Better && p.Text.Contains("троттлинг")),
+            "A/B verdict text includes throttle time share");
+        Check(SessionComparer.CompareThrottle(new SessionReport { AppName = "cs2", DurationSeconds = 0, ThrottleEvents = 3, ThrottleSeconds = 5 }, shortHeavy) == null
+            && new SessionReport { AppName = "cs2", DurationSeconds = 0, ThrottleSeconds = 5 }.ThrottleTimeSharePercent == null,
+            "zero duration: throttle share and verdict are unknown, not 0");
+        Check(new SessionReport { AppName = "cs2", DurationSeconds = 60, ThrottleSeconds = 120 }.ThrottleTimeSharePercent == 100,
+            "throttle share is capped at 100%");
+        Check(SessionComparer.CompareThrottle(shortHeavy, new SessionReport { AppName = "cs2", DurationSeconds = 600, ThrottleEvents = 2, ThrottleSeconds = 30 })?.Tone == SessionVerdictTone.Neutral,
+            "equal throttle share is neutral");
+        var primary = System.IO.Path.Combine(dir, "new");
+        var user = new AppSettings { Language = "fr" };
+        new SettingsService(new[] { dir }).Save(user);
+        var migrating = new SettingsService(new[] { primary, dir });
+        Check(migrating.TryUsePrimary(migrating.Load()) && new SessionAnalyzer(dataDirectory: primary).GetReports().Count == 2,
+            "fallback migration preserves both reports");
+        var conflict = System.IO.Path.Combine(dir, "conflict");
+        var other = new SessionAnalyzer(dataDirectory: conflict);
+        for (int i = 0; i <= 35; i++) other.AddFpsSnapshot(t.AddSeconds(i), 60, "cs2");
+        other.EndSession();
+        var fork = new SettingsService(new[] { conflict, dir });
+        Check(!fork.TryUsePrimary(fork.Load()) && fork.ReportConflict != null && new SessionAnalyzer(dataDirectory: conflict).GetReports().Count == 1,
+            "distinct histories remain separate");
+        var journal = new PowerPlanJournal(dir);
+        var profile = new AppSettings { GameProfilesEnabled = true, GameProfiles = new() { new GameProfileConfig { MatchProcess = "cs2", GpuPowerLimitPercent = 80 } } };
+        profile.Normalize();
+        SensorSnapshot Card(string id, double watts, bool playing = false) => new()
+        {
+            GpuOk = true, GpuDeviceId = id, GpuPowerDefaultW = 200, GpuPowerLimitW = watts,
+            GpuPowerMinW = 60, GpuPowerMaxW = 300, FpsOk = playing, FpsLabel = playing ? "cs2" : "", Fps = 80
+        };
+        using (var service = new GameProfileService(new FakePowerPlan(), journal: journal))
+            Check(service.Evaluate(Card("A", 280, true), profile)?.SetGpuPowerLimitPercent == null && journal.GpuPowerLimit == null,
+                "280 W cannot be restored inside 130% cap, refuse entry");
+        using (var service = new GameProfileService(new FakePowerPlan(), journal: journal))
+        {
+            var entry = service.Evaluate(Card("A", 180.123, true), profile);
+            Check(entry?.SetGpuPowerLimitPercent == 80 && journal.ReadLimit()?.Milliwatts == 180123, "store mW before applying profile");
+            Check(service.ForceRestore(profile)?.Returning == true && journal.ReadLimit() != null, "command alone does not clear journal");
+            service.ConfirmPowerLimitReturned();
+            Check(journal.ReadLimit() != null, "unverified acknowledgement cannot clear mW journal");
+        }
+        using (var recovery = new GameProfileService(new FakePowerPlan(), journal: new PowerPlanJournal(dir)))
+        {
+            Check(recovery.Evaluate(Card("B", 160), profile) == null && journal.ReadLimit() != null, "foreign GPU cannot acknowledge restore");
+            Check(recovery.Evaluate(Card("A", 160), profile)?.Origin?.Milliwatts == 180123, "crash recovery preserves exact target");
+            recovery.Evaluate(Card("A", 180), profile);
+            Check(journal.ReadLimit() != null, "rounded readback keeps journal");
+            recovery.Evaluate(Card("A", 180.123), profile);
+            Check(journal.ReadLimit() == null, "exact readback completes recovery");
+        }
+        // 04: неподтверждённый возврат лимита GPU повторяется ограниченное число раз, а ручной выбор его прекращает.
+        var limitDir = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(dir, "limit04")).FullName;
+        var limitJournal = new PowerPlanJournal(limitDir);
+        limitJournal.SaveLimit(new PowerOrigin(90, 180123, "A"));
+        var limitNow = t;
+        using (var retrySvc = new GameProfileService(new FakePowerPlan(), TimeSpan.FromSeconds(5), () => limitNow, journal: new PowerPlanJournal(limitDir)))
+        {
+            var firstRetry = retrySvc.Evaluate(Card("A", 160), profile);
+            Check(firstRetry?.Returning == true && firstRetry.Origin?.Milliwatts == 180123, "04: failed return is retried");
+            Check(retrySvc.Evaluate(Card("A", 160), profile) == null, "04: retry waits for the delay");
+            limitNow = limitNow.AddSeconds(5);
+            Check(retrySvc.Evaluate(Card("A", 160), profile)?.Returning == true, "04: second retry after the delay");
+            limitNow = limitNow.AddSeconds(5);
+            Check(retrySvc.Evaluate(Card("A", 160), profile)?.Returning == true, "04: third retry after the delay");
+            limitNow = limitNow.AddSeconds(5);
+            Check(retrySvc.Evaluate(Card("A", 160), profile) == null && !retrySvc.Warning.IsEmpty && limitJournal.ReadLimit() != null,
+                "04: retries stop after the limit and keep the journal");
+            Check(retrySvc.ForceRestore(profile)?.Returning == true && limitJournal.ReadLimit() != null, "04: exit makes a last attempt");
+        }
+        limitJournal.SaveLimit(new PowerOrigin(90, 180123, "A"));
+        using (var rebootSvc = new GameProfileService(new FakePowerPlan(), TimeSpan.FromSeconds(5), () => limitNow, journal: new PowerPlanJournal(limitDir)))
+        {
+            Check(rebootSvc.Evaluate(Card("A", 200), profile) == null && limitJournal.ReadLimit() == null,
+                "04: stock 100% after restart needs no return");
+        }
+        limitJournal.SaveLimit(new PowerOrigin(90, 180123, "A"));
+        using (var doneSvc = new GameProfileService(new FakePowerPlan(), TimeSpan.FromSeconds(5), () => limitNow, journal: new PowerPlanJournal(limitDir)))
+        {
+            doneSvc.Evaluate(Card("A", 160), profile);
+            limitNow = limitNow.AddSeconds(5);
+            doneSvc.Evaluate(Card("A", 180.123), profile);
+            Check(limitJournal.ReadLimit() == null, "04: exact readback ends the retry cycle");
+        }
+        limitJournal.SaveLimit(new PowerOrigin(90, 180123, "A"));
+        using (var manualSvc = new GameProfileService(new FakePowerPlan(), TimeSpan.FromSeconds(5), () => limitNow, journal: new PowerPlanJournal(limitDir)))
+        {
+            Check(manualSvc.Evaluate(Card("A", 160), profile)?.Returning == true, "04: recovery command issued before manual choice");
+            manualSvc.NotifyManualUiChange(powerLimit: true);
+            limitNow = limitNow.AddSeconds(5);
+            Check(manualSvc.Evaluate(Card("A", 160), profile) == null && limitJournal.ReadLimit() == null, "04: manual choice stops retries and clears journal");
+        }
+        // 01: отчёт версии 1 читается, даже когда резервную копию .v1.bak создать нельзя; оригинал не затирается.
+        var legacyDir = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(dir, "legacy01")).FullName;
+        string legacyFile = System.IO.Path.Combine(legacyDir, "session-reports.json");
+        System.IO.File.WriteAllText(legacyFile, """{"version":1,"reports":[{"AppName":"cs2","DurationSeconds":60}]}""");
+        System.IO.Directory.CreateDirectory(legacyFile + ".v1.bak");
+        var legacyReader = new SessionAnalyzer(dataDirectory: legacyDir);
+        Check(legacyReader.GetReports().Count == 1 && legacyReader.LastError != null && System.IO.File.Exists(legacyFile),
+            "01: version 1 reports stay readable when the backup cannot be created");
+        for (int i = 0; i <= 36; i++) legacyReader.AddFpsSnapshot(t.AddSeconds(i), 60, "cs2");
+        legacyReader.EndSession();
+        Check(System.IO.File.ReadAllText(legacyFile).Contains("\"version\":1") && legacyReader.LastError != null,
+            "01: the legacy file is not overwritten while the backup is pending");
+        System.IO.Directory.Delete(legacyFile + ".v1.bak");
+        Check(legacyReader.RetrySave() && legacyReader.LastError == null && System.IO.File.Exists(legacyFile + ".v1.bak")
+            && System.IO.File.ReadAllText(legacyFile).Contains("\"version\":2"),
+            "01: after the backup succeeds the legacy reports are upgraded");
+        // 02: выбор папки истории сохраняется после перезапуска, конфликт не всплывает снова.
+        var histRoot = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(dir, "history02")).FullName;
+        string histA = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(histRoot, "a")).FullName;
+        string histB = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(histRoot, "b")).FullName;
+        var histPrefs = new AppSettings { ProfileId = Guid.NewGuid() };
+        new SettingsService(new[] { histB }).Save(histPrefs);
+        var playB = new SessionAnalyzer(dataDirectory: histB);
+        for (int i = 0; i <= 35; i++) playB.AddFpsSnapshot(t.AddSeconds(i), 90, "cs2");
+        playB.EndSession();
+        Thread.Sleep(40);
+        new SettingsService(new[] { histA }).Save(histPrefs);
+        var playA = new SessionAnalyzer(dataDirectory: histA);
+        for (int i = 0; i <= 35; i++) playA.AddFpsSnapshot(t.AddSeconds(i), 60, "cs2");
+        playA.EndSession();
+        Thread.Sleep(40);
+        new SettingsService(new[] { histB }).Save(histPrefs);
+        var histStore = new SettingsService(new[] { histA, histB });
+        var histCfg = histStore.Load();
+        histStore.TryUsePrimary(histCfg);
+        bool histAsked = histStore.ReportConflict != null;
+        histStore.SelectReports(true);
+        bool histChosen = histStore.SelectedReportDirectory == histA;
+        bool histSaved = histStore.Save(histCfg);
+        var histReopen = new SettingsService(new[] { histA, histB });
+        var histCfg2 = histReopen.Load();
+        histReopen.TryUsePrimary(histCfg2);
+        int histVisible = new SessionAnalyzer(dataDirectory: histReopen.SelectedReportDirectory ?? histReopen.DirectoryPath).GetReports().Count;
+        Check(histAsked && histChosen && histSaved && histReopen.ReportConflict == null && histVisible >= 1
+            && System.IO.File.Exists(System.IO.Path.Combine(histA, "session-reports.json.conflict.bak"))
+            && System.IO.File.Exists(System.IO.Path.Combine(histB, "session-reports.json.conflict.bak")),
+            "02: history choice survives restart and does not ask again");
+        var blocked = System.IO.Path.Combine(dir, "blocked");
+        System.IO.File.WriteAllText(blocked, "test");
+        var store = new SettingsService(new[] { blocked });
+        var settings = store.Load();
+        Check(!store.Save(settings) && settings.SavedAtUtc == null, "failed save leaves timestamp unchanged");
+        var retry = new SessionAnalyzer(dataDirectory: blocked);
+        for (int i = 0; i <= 35; i++) retry.AddFpsSnapshot(t.AddSeconds(i), 60, "cs2");
+        retry.EndSession();
+        Check(retry.LastError != null && retry.GetReports().Count == 1, "report remains in memory");
+        System.IO.File.Delete(blocked);
+        Check(retry.RetrySave() && retry.LastError == null && new SessionAnalyzer(dataDirectory: blocked).GetReports().Count == 1, "report retry persists and clears warning");
+        Check(store.QueueSave(settings).GetAwaiter().GetResult() && settings.SavedAtUtc != null && store.LastError == null, "queued retry confirms settings");
+    }
+    finally { GameSessionDetector.Cache.TryRemove("ExampleIndie2027", out _); System.IO.Directory.Delete(dir, true); }
+    var alerts = new AlertService(clock: () => t);
+    var cfg = new AppSettings { AlertsEnabled = true, AlertSound = false, AlertBatteryPercent = 15, AlertFanZeroRpm = true };
+    var stall = new SensorSnapshot { GpuOk = true, GpuTemp = 75, GpuTempSensorAvailable = true, GpuLoad = 60, GpuFanRpmKnown = true, GpuFanCount = 1, GpuFanPercent = 50, GpuFanRpm = 0 };
+    alerts.Evaluate(stall, cfg);
+    t = t.AddMinutes(1);
+    Check(alerts.Evaluate(stall, cfg).Count == 0, "gap breaks RPM confirmation");
+    cfg.AlertsEnabled = false;
+    alerts.Evaluate(stall, cfg);
+    cfg.AlertsEnabled = true;
+    t = t.AddSeconds(1);
+    Check(alerts.Evaluate(stall, cfg).Count == 0, "disabled alerts reset confirmation");
+    int Battery(int secs, bool charging)
+    {
+        t = t.AddSeconds(secs);
+        return alerts.Evaluate(new SensorSnapshot { WirelessBatteries = new[] { new WirelessBatteryInfo { DeviceId = "m", Name = "Test", Percent = 10, IsCharging = charging } } }, cfg).Count;
+    }
+    Check(Battery(0, false) == 1 && Battery(30, true) == 0 && Battery(30, false) == 0 && Battery(360, false) == 1 && Battery(5, false) == 0,
+        "brief charge allows one alert after cooldown");
+    var longRun = new SessionAnalyzer();
+    for (int i = 0; i < 1001000; ++i)
+    {
+        int ms = i < 1000 ? 100 : 5;
+        t = t.AddMilliseconds(ms);
+        longRun.AddFrame(ms, t, "cs2");
+    }
+    var report = longRun.EndSession()!;
+    Check(report.AvgFps is > 196.26 and < 196.28 && report.Low1Fps is > 68 and < 70 && report.Low01Fps is > 9.9 and < 10.1, "whole session FPS and lows");
+    foreach (int interval in new[] { 250, 500, 1000, 2000 })
+    {
+        var analyzer = new SessionAnalyzer();
+        var completed = new List<SessionReport>();
+        analyzer.SessionCompleted += completed.Add;
+        var recorder = new SnapshotRecorder(new HistoryJournal(), analyzer);
+        for (int i = 0; i < 4; i++)
+        {
+            var s = new SensorSnapshot { Time = t.AddMilliseconds(i * interval), GpuOk = true, GpuThrottlePower = i == 0, GpuThrottleText = i == 0 ? "GPU_POWER" : "" };
+            MonitorService.ApplyFps(s, new SensorPayload { FpsAvailable = true, Fps = 100, FpsApp = "cs2", FrametimeMs = 10, GpuBusyMs = 9, StutterCountDelta = 1 }, i == 0, new double[48]);
+            recorder.Record(s);
+        }
+        analyzer.EndSession();
+        var r = completed.Single();
+        Check(r.ThrottleEvents == 1 && r.StutterPowerCount == 1 && r.StutterCount == 1 && string.IsNullOrEmpty(r.BottleneckVerdict), $"single packet at {interval}ms");
+    }
+    var raw = new SensorSnapshot { CpuLoadOk = true, CpuLoad = 0, PingOk = false, PingMs = 22, RamTotalGb = 0 };
+    var zero = HistorySample.FromSnapshot(raw);
+    Check(zero.CpuLoadPercent == 0 && zero.PingMs == null && zero.RamLoadPercent == null, "zero CPU vs timed-out ping and unsampled RAM");
+    var procs = Enumerable.Range(1, 6).Select(i => new ProcessUsage { Pid = i, Name = $"app{i}" }).ToArray();
+    var found = ControlCenterWindow.ProcessRows(new SensorSnapshot { AllProcesses = procs, TopProcesses = procs[..5] }, 0, "app6", 5, out _, out _);
+    Check(found.Count == 1 && found[0].Pid == 6, "search precedes top five limit");
+    var missing = new SensorSnapshot { CpuLoadOk = false };
+    Check(HistorySample.FromSnapshot(missing).CpuLoadPercent == null && SessionEnvironmentSample.FromSnapshot(missing).CpuLoadPercent == null, "missing CPU is not zero");
+    var h = new HistoryJournal(TimeSpan.FromMinutes(10), TimeSpan.FromSeconds(1));
+    for (int i = 0; i <= 180; i++) h.Add(new HistorySample { Timestamp = t.AddSeconds(2*i), CpuLoadPercent = 0 });
+    h.Resize(TimeSpan.FromMinutes(1));
+    Check(h.Count == 31, "resize trims before next sample");
+    var trace = Enumerable.Range(0, 1201).Select(i => new HistorySample { Timestamp = t.AddSeconds(i), CpuLoadPercent = i == 1198 ? 99 : i == 1199 ? 1 : 50 }).ToList();
+    var chart = HistoryJournal.Downsample(trace, 600, HistoryMetric.CpuLoad);
+    Check(chart.Count <= 600 && chart[^1].CpuLoadPercent == 50 && chart.Any(x => x.CpuLoadPercent == 99) && chart.Any(x => x.CpuLoadPercent == 1), "last and both extrema");
+    using var panel = new WebPanelServer();
+    if (panel.Start(19846, false))
+    {
+        panel.PublishSnapshot(new SensorSnapshot { GpuName = "old sample", GpuOk = true });
+        panel.Stop();
+        Check(panel.Start(19846, false) && typeof(WebPanelServer).GetField("_latestJson", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(panel) as string == "{}",
+            "restart resets cache shared by WS and HTTP");
+    }
+    else Check(false, "unable to start restart fixture");
+}
+
 // 1. NetworkSensor ping/jitter/loss math
 {
     var stats = NetworkSensor.ComputePingStats(new double?[] { 12, 16, null, 14, 18 });
@@ -242,6 +489,8 @@ static void Check(bool condition, string name) => T.Check(condition, name);
         server.PublishSnapshot(new SensorSnapshot { GpuOk = true, GpuName = "RTX 4070 Ti", GpuLoad = 64, GpuTemp = 62, CpuLoad = 28, NetOk = true, NetDownMbps = 42.5, PingOk = true, PingMs = 14 });
 
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        try
+        {
         string html = await http.GetStringAsync("http://127.0.0.1:19845/");
         Check(html.Contains("PulseEye SensorPanel") && html.Contains("/ws"), "WebPanelServer / returns SensorPanel HTML");
         string obs = await http.GetStringAsync("http://127.0.0.1:19845/obs");
@@ -257,6 +506,17 @@ static void Check(bool condition, string name) => T.Check(condition, name);
             && docNoPing.RootElement.GetProperty("network").GetProperty("lossPct").ValueKind == JsonValueKind.Null,
             "WebPanelServer /api/snapshot: lossPct is null when ping failed");
         server.Stop();
+        Check(server.Start(19845, false), "restart web panel");
+        Check(await http.GetStringAsync(server.LocalUrl + "/api/snapshot") == "{}", "restart clears HTTP snapshot");
+        using var ws = new System.Net.WebSockets.ClientWebSocket();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await ws.ConnectAsync(new Uri("ws://127.0.0.1:19845/ws"), timeout.Token);
+        var buffer = new byte[1024];
+        var msg = await ws.ReceiveAsync(buffer.AsMemory(), timeout.Token);
+        Check(Encoding.UTF8.GetString(buffer, 0, msg.Count) == "{}", "restart clears first WS frame");
+        }
+        catch (HttpRequestException e) { Check(false, "HTTP: " + e.Message); }
+        finally { server.Stop(); }
     }
     else
     {

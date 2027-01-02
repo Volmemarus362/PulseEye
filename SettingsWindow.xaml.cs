@@ -96,6 +96,7 @@ public partial class SettingsWindow : Window
             ClickThroughCheck.IsChecked = _settings.ClickThrough;
             CompactCheck.IsChecked = _settings.Compact;
             HideTongueCheck.IsChecked = _settings.HideTongueEnabled;
+            UpdateWidgetDisabledUi();
             if (ShowHidCheck != null) ShowHidCheck.IsChecked = _settings.ShowHidBattery;
             PawnIoCheck.IsChecked = _settings.PawnIoInstallAllowed;
             AutoStartCheck.IsChecked = AutoStartService.IsEnabled();
@@ -652,6 +653,30 @@ public partial class SettingsWindow : Window
         _onChanged();
     }
 
+    /// <summary>Кнопка «Поведения»: отключает виджет, оставляя на панели задач только мини-полоску.</summary>
+    private void DisableWidget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading || DisableWidgetButton == null) return;
+        _settings.WidgetDisabled = !_settings.WidgetDisabled;
+        if (_settings.WidgetDisabled)
+        {
+            _settings.HiddenToTongue = false;
+            _settings.TaskbarStripEnabled = true;
+        }
+        _onChanged();
+        SyncTogglesFromSettings();
+    }
+
+    private void UpdateWidgetDisabledUi()
+    {
+        if (DisableWidgetButton == null || DisableWidgetStatusText == null) return;
+        DisableWidgetButton.Content = Loc.T(_settings.WidgetDisabled ? "Включить виджет" : "Отключить виджет");
+        DisableWidgetButton.ToolTip = Loc.T("Скрывает виджет, оставляя мини-полоску на панели задач");
+        DisableWidgetStatusText.Text = Loc.T(_settings.WidgetDisabled
+            ? "Виджет отключён. На панели задач остаётся мини-полоска — нажмите «Включить виджет», чтобы вернуть его."
+            : "Скрывает виджет. На панели задач остаётся мини-полоска с показателями.");
+    }
+
     private void ShowHid_Changed(object sender, RoutedEventArgs e)
     {
         if (_loading || ShowHidCheck == null) return;
@@ -745,6 +770,7 @@ public partial class SettingsWindow : Window
             UpdateClickThroughLabel();
             CompactCheck.IsChecked = _settings.Compact;
             HideTongueCheck.IsChecked = _settings.HideTongueEnabled;
+            UpdateWidgetDisabledUi();
             if (ShowHidCheck != null) ShowHidCheck.IsChecked = _settings.ShowHidBattery;
             ScaleSlider.Value = Math.Round(Fmt.Clamp(_settings.Scale, 0.60, 2.0) * 100);
             ScaleValueText.Text = $"{ScaleSlider.Value:0}%";
@@ -800,6 +826,7 @@ public partial class SettingsWindow : Window
             CompactCheck.ToolTip = Loc.T("Оставляет название и краткую сводку. Стрелка в заголовке разворачивает виджет обратно");
             HideTongueCheck.Content = Loc.T("Язычок у верхнего края: полностью прятать виджет");
             HideTongueCheck.ToolTip = Loc.T("Маленькая вкладка остаётся на краю экрана. Нажмите на неё, чтобы вернуть виджет");
+            UpdateWidgetDisabledUi();
             AutoStartCheck.Content = Loc.T("Автозапуск при входе в Windows");
             CreateShortcutButton.Content = Loc.T("Создать ярлык на рабочем столе");
             CreateShortcutButton.ToolTip = Loc.T("Создаст ярлык PulseEye на рабочем столе текущего пользователя");

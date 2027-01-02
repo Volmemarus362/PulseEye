@@ -14,7 +14,7 @@ On this computer, the program reads:
 - drive models, letters, and activity;
 - when the helper is running — CPU, motherboard, and drive temperatures, graphics card power draw, and FPS;
 - the name and icon of the application currently presenting frames to the foreground (for the taskbar mini-strip at the FPS metric).
-- while the Control Center is running — process names, their PIDs, CPU load, and memory usage (for the "Top Processes" tab); the data is not sent anywhere. If during a game a background process heavily loaded the CPU during a freeze, its name is automatically included in the session report;
+- in normal mode PulseEye samples processes even when Control Center is closed (names, PIDs, CPU, GPU and memory usage). Local game reports can include background process names, peak CPU usage and counts of overlaps with stutters. Timing alone does not establish a cause. Exported reports can contain this information;
 - battery levels of compatible mice, keyboards, headsets, and gamepads. For Razer, Logitech, SteelSeries, and Corsair devices PulseEye sends a service charge request, and for the others it reads HID, XInput, or Windows data. Device settings are not changed;
 - NVIDIA NVML parameters: temperature, power draw, clocks, fan speeds, signs of throttling, and available PWM ranges. The "Fans" tab sends the graphics card the fan mode you selected and, at your option, the power limit (Power Limit); on exit or in an emergency, the fan returns to firmware control.
 

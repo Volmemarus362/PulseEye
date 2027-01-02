@@ -126,7 +126,9 @@ public sealed class TrayService : IDisposable
         _clickThroughItem.Text = Loc.T("Клик-сквозь");
         _clickThroughItem.ShortcutKeyDisplayString = settings.HotkeysEnabled ? settings.HotkeyClickThrough : null;
         _hideItem.Text = Loc.T(settings.HiddenToTongue ? "Вернуть из язычка" : "Скрыть в язычок");
-        _hideItem.Visible = settings.HideTongueEnabled;
+        _hideItem.Visible = settings.HideTongueEnabled && !settings.WidgetDisabled;
+        _clickThroughItem.Enabled = !settings.WidgetDisabled;
+        _taskbarStripItem.Enabled = !settings.WidgetDisabled;
         _taskbarStripItem.Text = Loc.T("Мини-полоска на панели задач");
         _taskbarStripItem.Checked = settings.TaskbarStripEnabled;
         _autoStartItem.Text = Loc.T("Автозапуск с Windows");
@@ -182,7 +184,7 @@ public sealed class TrayService : IDisposable
         }
         else if (mode == "ram")
         {
-            text = Fmt.N(Math.Round(s.RamLoadPercent)) + "%";
+            text = s.RamTotalGb > 0 ? Fmt.N(Math.Round(s.RamLoadPercent)) + "%" : "—";
             accent = s.RamLoadPercent >= 90 ? Color.FromArgb(248, 113, 113) : Color.FromArgb(129, 140, 248);
             tip = $"PulseEye · RAM {text}";
         }

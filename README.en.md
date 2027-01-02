@@ -40,6 +40,8 @@ Open the Control Center from Settings, the tray menu, or by launching `PulseEye.
 - **Charts and history.** Up to 720 minutes of history in RAM (30 by default; changeable in Quick Settings), a window from 1 minute to 2 hours, series selection (CPU, GPU, RAM, FPS and more) and raw CSV export. History is not written to disk and is cleared on exit.
 - **Top processes.** Up to 20 processes (configurable), sorted by CPU, memory or GPU load; the list updates in real time. PulseEye only reads process metrics and never terminates them.
 - **Game sessions.** Automatic game detection by the active FPS application: duration, average and minimum FPS, 1% low, worst frame, peak GPU temperature, throttling events and stutter analysis. Reports can be exported to Markdown or JSON; the last 20 reports are stored locally in `session-reports.json`.
+
+In normal mode PulseEye samples processes even with Control Center closed. Local reports and exports can include background process names, peak CPU usage and overlaps with stutters. These are correlations, not proof of causation.
 - **Fans.** The page shows available coolers, PWM range, current RPM and driver policy, the curve and modes. **Modes and the curve apply to NVIDIA card fans via NVML. Board, CPU and controller fans can only be changed if LibreHardwareMonitor found controls for them; PulseEye does not touch them until you press "Apply".** Fan control changes real RPM — do not disable the automatic fail-safe.
 - **HID batteries.** Charge level, device type and state (on battery, charging, full) for supported mice, keyboards, headsets and gamepads; the background HID page does not block the device.
 - **Web / Profiles.** Web panel, PIN, port, LAN access, QR code, game profiles, notifications, taskbar mini-strip and launching the helper without UAC.
@@ -59,16 +61,16 @@ The recommended way is the installer:
 Portable option: download `PulseEye-<version>-win-x64.zip`, verify its hash and extract the **whole folder** (for example to `C:\Apps\PulseEye`). No installation is needed: it is a self-contained build for 64-bit Windows 10/11 with .NET and the required components inside. For a manual update, close the program and replace the files: settings and session reports live separately in `%APPDATA%\PulseEye`.
 
 ```powershell
-# Example for version 4.0.7 — substitute the version you downloaded
-Get-FileHash .\PulseEye-Setup-4.0.7.exe -Algorithm SHA256
-Get-FileHash .\PulseEye-4.0.7-win-x64.zip -Algorithm SHA256
+# Example for version 4.0.8 — substitute the version you downloaded
+Get-FileHash .\PulseEye-Setup-4.0.8.exe -Algorithm SHA256
+Get-FileHash .\PulseEye-4.0.8-win-x64.zip -Algorithm SHA256
 ```
 
-**Code signing:** PulseEye uses the SignPath Foundation for code signing its releases — free Authenticode signing for open-source projects. Once the project is approved, released `PulseEye.exe` and the installer are signed through SignPath; builds 4.0.7 and earlier were released unsigned. See [CODE_SIGNING.en.md](CODE_SIGNING.en.md).
+**Code signing:** PulseEye uses the SignPath Foundation for code signing its releases — free Authenticode signing for open-source projects. Once the project is approved, released `PulseEye.exe` and the installer are signed through SignPath; builds 4.0.8 and earlier were released unsigned. See [CODE_SIGNING.en.md](CODE_SIGNING.en.md).
 
 ### First launch and the Windows warning
 
-Builds 4.0.7 and earlier are **not code-signed**, so Windows SmartScreen may warn once about launching the downloaded EXE. That warning is about the missing digital signature, not a malware detection.
+Builds 4.0.8 and earlier are **not code-signed**, so Windows SmartScreen may warn once about launching the downloaded EXE. That warning is about the missing digital signature, not a malware detection.
 
 - Make sure you downloaded the file from the official Releases section and that its SHA-256 matches `SHA256SUMS.txt`.
 - The installer is distributed without a paid digital signature, so SmartScreen may show an "Unknown publisher" warning. For the portable archive you can remove the internet mark before extracting: **Properties of the archive → Unblock → OK**, or `Unblock-File .\PulseEye-<version>-win-x64.zip`.
@@ -133,7 +135,7 @@ Saved: window position and size, format, design per format, compact strip sizes,
 
 ## Build from source
 
-Requirements: Windows 10/11 x64 and [.NET SDK 9](https://dotnet.microsoft.com/download/dotnet/9.0).
+Requirements: Windows 10/11 x64 and [.NET SDK 10 LTS](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
 git clone https://github.com/Volmemarus362/PulseEye.git PulseEye

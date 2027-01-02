@@ -231,7 +231,7 @@ public sealed class NetworkSensor : IDisposable
                 if (_pingWindow.Count >= PingWindowSize) _pingWindow.Dequeue();
                 _pingWindow.Enqueue(rtt);
                 var stats = ComputePingStats(_pingWindow.ToArray());
-                _lastPingMs = rtt.HasValue ? Math.Round(rtt.Value, 1) : stats.LastMs;
+                _lastPingMs = rtt.HasValue ? Math.Round(rtt.Value, 1) : null;
                 _jitterMs = stats.JitterMs;
                 _packetLossPct = stats.LossPercent;
                 _pingOk = rtt.HasValue;

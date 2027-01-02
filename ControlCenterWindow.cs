@@ -248,7 +248,11 @@ public sealed class ControlCenterWindow : Window
         warnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         warnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _warningText = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Ink, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-        _forceSaveButton = MakeButton("Сохранить поверх (с бэкапом)", (_, _) => ForceSaveOverUnreadable());
+        _forceSaveButton = MakeButton("Сохранить поверх (с бэкапом)", (_, _) =>
+        {
+            if (_store?.SaveBlocked == true) ForceSaveOverUnreadable();
+            else _apply();
+        });
         _forceSaveButton.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(_warningText, 0);
         Grid.SetColumn(_forceSaveButton, 1);
@@ -300,7 +304,7 @@ public sealed class ControlCenterWindow : Window
     public void OnSnapshot(SensorSnapshot s)
     {
         _last = s;
-        if (IsVisible) RefreshOverview();
+        // RefreshLive renders only the active page.
     }
 
     /// <summary>Маленькие цветовые кнопки стиля центра в шапке — как переключатель тем в HTML-макете.</summary>
@@ -357,6 +361,7 @@ public sealed class ControlCenterWindow : Window
         _last = _monitor.Latest ?? _last;
         if (!IsVisible) return;
         UpdateVitals();
+        UpdateSettingsWarning();
         // Только обнаружение и heartbeat. Режим канала меняется исключительно
         // явной командой пользователя из карточки «Вентиляторы и охлаждение».
         try { _lhmFans.Poll(); } catch { }
@@ -433,12 +438,14 @@ public sealed class ControlCenterWindow : Window
     private void UpdateSettingsWarning()
     {
         if (_warningBanner == null || _warningText == null || _forceSaveButton == null) return;
-        bool warn = _store != null && !_store.LoadProblem.IsEmpty;
+        bool warn = _store != null && (!_store.LoadProblem.IsEmpty || _store.LastError != null || _store.ReportConflict != null);
         _warningBanner.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
         if (!warn) return;
-        _warningText.Text = _store!.LoadProblem.ToString();
-        _forceSaveButton.Visibility = _store.SaveBlocked ? Visibility.Visible : Visibility.Collapsed;
-        _forceSaveButton.Content = Loc.T("Сохранить поверх (с бэкапом)");
+        _warningText.Text = !_store!.LoadProblem.IsEmpty ? _store.LoadProblem.ToString()
+            : _store.ReportConflict != null ? Loc.T("Конфликт отчётов") + " · " + _store.ReportConflict
+            : Loc.Format("Не удалось сохранить настройки: {0}", _store.LastError);
+        _forceSaveButton.Visibility = _store.SaveBlocked || _store.LastError != null ? Visibility.Visible : Visibility.Collapsed;
+        _forceSaveButton.Content = _store.SaveBlocked ? Loc.T("Сохранить поверх (с бэкапом)") : Loc.T("Повторить запись");
     }
 
     private void ForceSaveOverUnreadable()
@@ -876,12 +883,12 @@ public sealed class ControlCenterWindow : Window
         }
         if (_eqVal.TryGetValue("ram", out var ramVal))
         {
-            ramVal.Text = Fmt.N(s.RamLoadPercent);
+            ramVal.Text = s.RamTotalGb > 0 ? Fmt.N(s.RamLoadPercent) : "—";
             _eqUnit["ram"].Visibility = Visibility.Visible;
-            _eqAux["ram"].Text = Loc.Format("{0:0.0} / {1:0.0} ГБ", s.RamUsedGb, s.RamTotalGb);
+            _eqAux["ram"].Text = s.RamTotalGb <= 0 ? "—" : Loc.Format("{0:0.0} / {1:0.0} ГБ", s.RamUsedGb, s.RamTotalGb);
             _eqAux["ram"].Foreground = Muted;
             _eqSpark["ram"].ToolTip = string.IsNullOrWhiteSpace(s.RamSpeedText) ? null : s.RamSpeedText;
-            _ramHist.Add(s.RamLoadPercent);
+            if (s.RamTotalGb > 0) _ramHist.Add(s.RamLoadPercent);
             if (_ramHist.Count > 60) _ramHist.RemoveRange(0, _ramHist.Count - 60);
             _eqSpark["ram"].SetValues(_ramHist.ToArray());
         }
@@ -989,7 +996,7 @@ public sealed class ControlCenterWindow : Window
         var s = _last;
         string none = Loc.T("н/д");
         _vitalGpu.Text = s.GpuOk ? JoinParts($"{Fmt.N(s.GpuLoad)}%", s.GpuTempOk ? $"{Fmt.N(s.GpuTemp)}°C" : none) : "—";
-        _vitalCpu.Text = JoinParts($"{Fmt.N(s.CpuLoad)}%", s.CpuTempC is double ct ? $"{Fmt.N(ct)}°C" : none);
+        _vitalCpu.Text = JoinParts(s.CpuLoadOk ? $"{Fmt.N(s.CpuLoad)}%" : none, s.CpuTempC is double ct ? $"{Fmt.N(ct)}°C" : none);
         _vitalFps.Text = s.FpsOk ? $"{Fmt.N(s.Fps)} FPS" : "—";
         _fpsDot.Fill = s.FpsOk ? Good : CenterStyle.Dim;
     }
@@ -1156,9 +1163,9 @@ public sealed class ControlCenterWindow : Window
 
     private static double? LiveMetric(SensorSnapshot s, HistoryMetric m) => m switch
     {
-        HistoryMetric.CpuLoad => s.CpuLoad,
+        HistoryMetric.CpuLoad => s.CpuLoadOk ? s.CpuLoad : null,
         HistoryMetric.CpuTemp => s.CpuTempC,
-        HistoryMetric.RamLoadPercent => s.RamLoadPercent,
+        HistoryMetric.RamLoadPercent => s.RamTotalGb > 0 ? s.RamLoadPercent : null,
         HistoryMetric.GpuLoad => s.GpuOk ? s.GpuLoad : null,
         HistoryMetric.GpuTemp => s.GpuTempOk ? s.GpuTemp : null,
         HistoryMetric.GpuClockMhz => s.GpuOk ? s.GpuClockMhz : null,
@@ -1168,7 +1175,7 @@ public sealed class ControlCenterWindow : Window
         HistoryMetric.FrametimeMs => s.FpsOk ? s.FrametimeMs : null,
         HistoryMetric.NetDownMbps => s.NetDownMbps,
         HistoryMetric.NetUpMbps => s.NetUpMbps,
-        HistoryMetric.PingMs => s.PingMs,
+        HistoryMetric.PingMs => s.PingOk ? s.PingMs : null,
         _ => null,
     };
 
@@ -1207,11 +1214,10 @@ public sealed class ControlCenterWindow : Window
             _rangeButtons[i].Background = on ? CenterStyle.ActiveBg : CenterStyle.Panel2;
             _rangeButtons[i].BorderBrush = on ? Cyan : Stroke;
         }
-        double? lastValid = null;
-        foreach (var p in points) if (MetricValue(p, metric) is { } v) lastValid = v;
+        var recordedStats = _journal.GetStats(window, metric);
+        double? lastValid = recordedStats?.Last;
         if (_chartValue != null) _chartValue.Text = lastValid is { } lv ? Loc.Format(unit, lv) : "";
         // Среднее — по всем замерам отрезка: на графике остаются только крайние точки, и их среднее было бы завышено.
-        var recordedStats = _journal.GetStats(window, metric);
         string recorded = Loc.Format("В памяти хранится {0} мин истории.", _settings.HistoryMinutes);
         if (recordedStats is not { } stats)
         {
@@ -1321,7 +1327,7 @@ public sealed class ControlCenterWindow : Window
     {
         var panel = new DockPanel();
         var top = new StackPanel();
-        top.Children.Add(PageTitle(Loc.T("Процессы"), Loc.T("Нагрузка на ЦП, память и видеокарту по процессам. Наведите на имя, чтобы увидеть полный путь и PID.")));
+        top.Children.Add(PageTitle(Loc.T("Процессы"), Loc.T("Поиск по всем процессам. Наведите на имя, чтобы увидеть имя и PID.")));
         DockPanel.SetDock(top, Dock.Top);
         panel.Children.Add(top);
 
@@ -1436,6 +1442,26 @@ public sealed class ControlCenterWindow : Window
         return new Border { Child = g, Padding = new Thickness(8, 8, 14, 8), BorderBrush = CenterStyle.Line, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent, ToolTip = tip };
     }
 
+    internal static List<ProcessUsage> ProcessRows(SensorSnapshot s, int sort, string search, int limit,
+        out List<ProcessUsage> all, out List<ProcessUsage> filtered)
+    {
+        // Каждая сортировка берёт свой список лидеров, а недостающие показатели добираются из двух других по PID.
+        var main = sort switch { 1 => s.TopProcessesRam, 2 => s.TopProcessesGpu, _ => s.TopProcesses };
+        if (search.Trim().Length > 0 && s.AllProcesses.Count > 0)
+            main = sort switch
+            {
+                1 => s.AllProcesses.OrderByDescending(p => p.RamWorkingSetMb).ToArray(),
+                2 => s.AllProcesses.OrderByDescending(p => p.GpuPercent).ThenByDescending(p => p.VramMb).ToArray(),
+                _ => s.AllProcesses
+            };
+        var gpuByPid = s.TopProcesses.Concat(s.TopProcessesRam).Concat(s.TopProcessesGpu).Where(p => p.GpuPercent.HasValue || p.VramMb.HasValue)
+            .GroupBy(p => p.Pid).ToDictionary(g => g.Key, g => g.First());
+        all = main.Select(p => p.GpuPercent.HasValue || !gpuByPid.TryGetValue(p.Pid, out var g) ? p : p with { GpuPercent = g.GpuPercent, VramMb = g.VramMb }).ToList();
+        string query = search.Trim();
+        filtered = query.Length == 0 ? all : all.Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || (p.DisplayName ?? "").Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        return filtered.Take(Math.Clamp(limit, 1, 20)).ToList();
+    }
+
     private void RefreshProcesses()
     {
         if (_procRows == null || _procStatus == null) return;
@@ -1446,14 +1472,7 @@ public sealed class ControlCenterWindow : Window
             _sortButtons[i].BorderBrush = on ? Cyan : Brushes.Transparent;
         }
         var s = _last;
-        // Каждая сортировка берёт свой список лидеров, а недостающие показатели добираются из двух других по PID.
-        var main = _procSort switch { 1 => s.TopProcessesRam, 2 => s.TopProcessesGpu, _ => s.TopProcesses };
-        var gpuByPid = s.TopProcesses.Concat(s.TopProcessesRam).Concat(s.TopProcessesGpu).Where(p => p.GpuPercent.HasValue || p.VramMb.HasValue)
-            .GroupBy(p => p.Pid).ToDictionary(g => g.Key, g => g.First());
-        var all = main.Select(p => p.GpuPercent.HasValue || !gpuByPid.TryGetValue(p.Pid, out var g) ? p : p with { GpuPercent = g.GpuPercent, VramMb = g.VramMb }).ToList();
-        string query = _procQuery.Trim();
-        var filtered = query.Length == 0 ? all : all.Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || (p.DisplayName ?? "").Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
-        var rows = filtered.Take(Math.Clamp(_settings.TopProcessCount, 1, 20)).ToList();
+        var rows = ProcessRows(s, _procSort, _procQuery, _settings.TopProcessCount, out var all, out var filtered);
         _procRows.Children.Clear();
         if (all.Count == 0)
         {
@@ -1474,7 +1493,7 @@ public sealed class ControlCenterWindow : Window
                 p.Pid.ToString(CultureInfo.InvariantCulture),
             }, Loc.Format("{0} · {1}.exe · PID {2}", name, p.Name, p.Pid)));
         }
-        _procStatus.Text = Loc.Format("Показано {0} из {1}", rows.Count, all.Count);
+        _procStatus.Text = Loc.Format("Показано {0} из {1}", rows.Count, filtered.Count);
         _procStatus.ToolTip = Loc.Format("Обновлено в {0:HH:mm:ss}", s.Time) + (s.ProcessGpuAvailable ? "" : " · " + Loc.T("Windows не отдаёт нагрузку ГП по процессам"));
     }
 
@@ -1500,9 +1519,10 @@ public sealed class ControlCenterWindow : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(PageTitle(Loc.T("Сессии"), Loc.T("Автоматические отчёты о кадрах, просадках и температурах. Сравнивайте две сессии одной игры.")));
-        _endSessionButton = MakeButton("Завершить текущую сессию", (_, _) =>
+        _endSessionButton = MakeButton("Завершить текущую сессию", async (_, _) =>
             {
-                var ended = _sessions.EndSession();
+                _endSessionButton!.IsEnabled = false;
+                var ended = await Task.Run(() => _sessions.EndSession());
                 RefreshReports();
                 if (ended != null && ended.DurationSeconds < SessionAnalyzer.MinStoredSeconds)
                     MessageBox.Show(this, Loc.Format("Сессия короче {0} с, поэтому отчёт не сохранён.", (int)SessionAnalyzer.MinStoredSeconds), "PulseEye", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -1517,6 +1537,13 @@ public sealed class ControlCenterWindow : Window
             });
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(16, 0, 0, 0), MaxWidth = 560 };
         actions.Children.Add(_endSessionButton);
+        var retry = MakeButton("Повторить запись", async (_, _) =>
+        {
+            await Task.Run(() => _sessions.RetrySave());
+            RefreshReports();
+        });
+        actions.Children.Add(retry);
+        _syncers.Add(() => retry.Visibility = _sessions.LastError == null ? Visibility.Collapsed : Visibility.Visible);
         actions.Children.Add(MakeButton("Отслеживание сессий…", (_, _) => ShowSessionTrackingDialog()));
         actions.Children.Add(_clearReportsButton);
         actions.Children.Add(_exportMdButton);
@@ -1643,21 +1670,38 @@ public sealed class ControlCenterWindow : Window
                 int sd = b.StutterCount - a.StutterCount;
                 _cmpTable.Children.Add(BuildCmpRow(Loc.T("Статтеры"), a.StutterCount.ToString(), b.StutterCount.ToString(),
                     same && sd != 0 ? (sd > 0 ? "↑ " : "↓ ") + Math.Abs(sd) : none,
-                    !same || sd == 0 ? Muted : sd < 0 ? Good : Bad, false));
+                    Muted, false));
+                if (a.DurationSeconds > 0 && b.DurationSeconds > 0)
+                {
+                    double ra = a.StutterCount * 60.0 / a.DurationSeconds;
+                    double rb = b.StutterCount * 60.0 / b.DurationSeconds;
+                    _cmpTable.Children.Add(BuildCmpRow(Loc.T("Статтеры") + " / 60 s", Fmt.N(ra, "0.###"), Fmt.N(rb, "0.###"),
+                        same ? Fmt.N(rb - ra, "+0.###;-0.###;0") : none,
+                        !same || ra == rb ? Muted : rb < ra ? Good : Bad, false));
+                }
                 double? td = a.GpuTempMaxC is double ta && b.GpuTempMaxC is double tb ? Math.Round(tb - ta, 1) : null;
                 _cmpTable.Children.Add(BuildCmpRow(Loc.T("Темп. ГП макс."),
                     a.GpuTempMaxC is double t1 ? $"{Fmt.N(t1, "0")} °C" : none,
                     b.GpuTempMaxC is double t2 ? $"{Fmt.N(t2, "0")} °C" : none,
                     td is double dv && Math.Abs(dv) >= 0.5 ? (dv > 0 ? "↑ " : "↓ ") + Fmt.N(Math.Abs(dv), "0.0") + " °C" : none,
                     !same || td is null || Math.Abs(td.Value) < 0.5 ? Muted : td < 0 ? Good : Bad, false));
+                // Абсолютные числа и длительность остаются в строке «Троттлинг»; оценка (цвет и разница)
+                // выносится в отдельную строку доли времени под ограничением — число эпизодов само по себе
+                // не говорит о тяжести, когда сессии разной длины (см. Start-Here, пункт 16).
                 _cmpTable.Children.Add(BuildCmpRow(Loc.T("Троттлинг"),
                     a.ThrottleEvents > 0 ? Loc.Format("{0} раз · {1}", a.ThrottleEvents, Fmt.Duration(a.ThrottleSeconds)) : Loc.T("нет"),
                     b.ThrottleEvents > 0 ? Loc.Format("{0} раз · {1}", b.ThrottleEvents, Fmt.Duration(b.ThrottleSeconds)) : Loc.T("нет"),
                     a.ThrottleEvents == b.ThrottleEvents ? Loc.T("без изменений")
-                        : b.ThrottleEvents == 0 ? Loc.T("пропал")
-                        : a.ThrottleEvents == 0 ? Loc.T("появился")
                         : (b.ThrottleEvents < a.ThrottleEvents ? "↓ " : "↑ ") + Math.Abs(b.ThrottleEvents - a.ThrottleEvents),
-                    !same || a.ThrottleEvents == b.ThrottleEvents ? Muted : b.ThrottleEvents < a.ThrottleEvents ? Good : Bad, false));
+                    Muted, false));
+                var throttle = SessionComparer.CompareThrottle(a, b);
+                _cmpTable.Children.Add(BuildCmpRow(Loc.T("Доля троттлинга"),
+                    a.ThrottleTimeSharePercent is double shareA ? Fmt.N(shareA, "0.0") + "%" : none,
+                    b.ThrottleTimeSharePercent is double shareB ? Fmt.N(shareB, "0.0") + "%" : none,
+                    same && throttle is { } thrDelta && Math.Abs(thrDelta.DeltaPercentPoints) >= 0.1
+                        ? (thrDelta.DeltaPercentPoints < 0 ? "↓ " : "↑ ") + Fmt.N(Math.Abs(thrDelta.DeltaPercentPoints), "0.0") + "%"
+                        : none,
+                    same && throttle is { } thrTone && Math.Abs(thrTone.DeltaPercentPoints) >= 0.1 ? (thrTone.Tone == SessionVerdictTone.Better ? Good : Bad) : Muted, false));
             }
             if (!same)
                 _cmpResult.Text = Loc.Format("Разные игры: FPS и 1% low не сравниваются. Температура ГП: {0} → {1} °C.",
@@ -1708,6 +1752,8 @@ public sealed class ControlCenterWindow : Window
                 ? Loc.T("Запустите игру с помощником датчиков. Первая сессия появится здесь.")
                 : Loc.T("Активной игры сейчас нет. Запустите игру при работающем помощнике датчиков, и отчёт появится автоматически.");
         _reportStatus.Text = _sessions.HasActiveSession || reps.Count == 0 ? active : active + "\n" + Loc.Format("Сохранено отчётов: {0}.", reps.Count);
+        if (_sessions.LastError is { } failure)
+            _reportStatus.Text = Loc.T("Отчёты не записаны") + " · " + failure;
         if (_endSessionButton != null) _endSessionButton.IsEnabled = _sessions.HasActiveSession;
         bool hasReports = reps.Count > 0;
         if (_exportMdButton != null) _exportMdButton.IsEnabled = hasReports;
@@ -2492,7 +2538,7 @@ public sealed class ControlCenterWindow : Window
     // ───────────────────────── Web SensorPanel, Profiles, Alerts & Taskbar ─────────────────────────
     private TextBlock? _webStatusText, _webUrlText, _webObsText, _webApiText, _webWarningText, _webNoteText, _webQrHint, _profileLiveText, _taskSchedStatusText, _taskResultText;
     private TextBox? _portBox, _pinBox;
-    private Button? _openWebButton, _copyPhoneButton, _copyObsButton, _taskInstallButton, _taskRemoveButton, _showSecretButton;
+    private Button? _openWebButton, _copyPhoneButton, _copyObsButton, _taskInstallButton, _taskRemoveButton, _showSecretButton, _firewallButton;
     private FrameworkElement? _pinRow;
     private Border? _qrBox;
     private bool _webShowSecret;
@@ -2573,7 +2619,25 @@ public sealed class ControlCenterWindow : Window
             if (_webPanel is { IsRunning: true })
                 CopyWebAddress(_webPanel.ObsUrl, "Адрес для OBS скопирован. Рекомендуемая ширина браузерного источника — 660 px; при 400 px полоса переносится на две строки.");
         });
-        left.Children.Add(ButtonRow(8, _openWebButton, _copyPhoneButton, _copyObsButton));
+        _firewallButton = MakeButton(Loc.T("Разрешить в брандмауэре"), (_, _) =>
+        {
+            if (_webPanel is not { IsRunning: true, LanAccess: true }) return;
+            int port = _webPanel.Port;
+            _webNote = (Loc.T("Запрос разрешения Windows… Подтвердите диалог контроля учётных записей (UAC)."), Muted);
+            RefreshWebAndProfiles();
+            _ = Task.Run(() =>
+            {
+                bool ok = LanFirewallService.EnsureRule(port);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _webNote = ok
+                        ? (Loc.T("Правило брандмауэра для PulseEye добавлено: телефон в этой сети сможет открыть панель."), Good)
+                        : (Loc.T("Правило брандмауэра не добавлено: разрешение отменено или Windows не дала доступ. Без него телефон к панели не подключится."), Bad);
+                    RefreshWebAndProfiles();
+                }));
+            });
+        });
+        left.Children.Add(ButtonRow(8, _openWebButton, _copyPhoneButton, _copyObsButton, _firewallButton));
         _webNoteText = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         left.Children.Add(_webNoteText);
         grid.Children.Add(left);
@@ -2656,6 +2720,7 @@ public sealed class ControlCenterWindow : Window
         stripStyleRow.Children.Add(Choice(300, () => _settings.TaskbarStripStyle, v => _settings.TaskbarStripStyle = (string)v,
             ("Aurora", "aurora"), ("Классика", "classic"), ("Моно", "mono"), ("С кривыми", "curve")));
         sp.Children.Add(stripStyleRow);
+        sp.Children.Add(Toggle("Синхронизировать с дизайном виджета", () => _settings.TaskbarStripSyncWithWidget, v => _settings.TaskbarStripSyncWithWidget = v));
         sp.Children.Add(SubSection("ПОКАЗАТЕЛИ МИНИ-ПОЛОСКИ"));
         var stripMetricsPanel = new WrapPanel();
         foreach (var (kind, label) in new[] { ("cpu", "ЦП"), ("gpu", "ГП"), ("ram", "Память"), ("net", "Сеть"), ("ping", "Пинг"), ("fps", "FPS") })
@@ -2683,7 +2748,7 @@ public sealed class ControlCenterWindow : Window
             stripMetricsPanel.Children.Add(stripBox);
         }
         sp.Children.Add(stripMetricsPanel);
-        sp.Children.Add(Note("Отметьте показатели, которые должны быть видны в мини-полоске на панели задач. Aurora рисует их с градиентом, «Классика» — значки и цифры, «Моно» — одноцветный строгий вид, «С кривыми» — ещё и мини-графики ЦП и ГП. Если полоска не помещается в панель, последние показатели временно скрываются, но не удаляются из настроек."));
+        sp.Children.Add(Note("Синхронизация берёт из активной темы виджета палитру, фон, шрифт и характер оформления, сохраняя выбранный стиль раскладки. Показатели, которые не помещаются в панель задач, временно скрываются, но остаются в настройках."));
         sp.Children.Add(Toggle("Измерять пинг и потери пакетов (отправляет запросы на сервер ниже раз в несколько секунд)", () => _settings.PingEnabled, v =>
         {
             _settings.PingEnabled = v;
@@ -2846,6 +2911,7 @@ public sealed class ControlCenterWindow : Window
         }
         _webWarningText.Text = lan
             ? Loc.T("Внимание: панель видна всем в вашей локальной сети. Открыть её может любой, кто знает PIN, а данные идут без шифрования. Не включайте доступ в чужих и общественных сетях Wi-Fi.")
+              + " " + Loc.T("Телефону нужно разрешение брандмауэра Windows: если он не подключается, нажмите «Разрешить в брандмауэре» ниже и подтвердите запрос.")
             : running
                 ? Loc.T("Для телефона включите «Доступ из локальной сети» — тогда страницу защитит PIN-код.")
                 : "";
@@ -2863,6 +2929,7 @@ public sealed class ControlCenterWindow : Window
         if (_openWebButton != null) _openWebButton.IsEnabled = running;
         if (_copyPhoneButton != null) _copyPhoneButton.IsEnabled = lan;
         if (_copyObsButton != null) _copyObsButton.IsEnabled = running;
+        if (_firewallButton != null) _firewallButton.IsEnabled = lan;
         ShowNote(_webNoteText, _webNote);
 
         bool showQr = lan;
@@ -2990,16 +3057,19 @@ public sealed class ControlCenterWindow : Window
         _updateStatus.Foreground = color ?? Muted;
         bool available = _updateInfo is { Ok: true, UpdateAvailable: true };
         bool hasInstaller = available && _updateInfo!.Installer != null && _updateInfo.Checksums != null;
-        bool canInstall = hasInstaller && UpdateService.IsInstalledCopy();
+        // Кнопка установки остаётся в карточке всегда: без проверенного обновления она просто недоступна.
+        // Ставит обновление и копия, распакованная вручную: установщик положит свежую версию в Program Files
+        // (или обновит уже установленную там) и запустит её, а эта папка останется как была.
         _updateCheckButton.IsEnabled = !_updateBusy;
-        _updateInstallButton.Visibility = canInstall ? Visibility.Visible : Visibility.Collapsed;
-        _updateInstallButton.IsEnabled = !_updateBusy;
-        if (canInstall) _updateInstallButton.Content = Loc.Format("Установить {0}", _updateInfo!.LatestText);
+        _updateInstallButton.Visibility = Visibility.Visible;
+        _updateInstallButton.IsEnabled = hasInstaller && !_updateBusy;
+        _updateInstallButton.Content = hasInstaller ? Loc.Format("Установить {0}", _updateInfo!.LatestText) : Loc.T("Установить обновление");
         _updateCancelButton.Visibility = _updateCancel != null ? Visibility.Visible : Visibility.Collapsed;
         if (!available) { ShowLine(_updateNotes, ""); return; }
-        string about = Loc.T(canInstall ? "PulseEye скачает установщик с GitHub, проверит его по SHA-256, закроется, обновится и запустится снова."
-            : hasInstaller ? "Эта копия работает без установки, поэтому сама не обновляется: скачайте новый архив со страницы релиза."
-            : "К этому релизу ещё не приложен установщик. Загляните на страницу релиза.");
+        string about = Loc.T(!hasInstaller ? "К этому релизу ещё не приложен установщик. Загляните на страницу релиза."
+            : UpdateService.InstallScope() != null
+                ? "PulseEye скачает установщик с GitHub, проверит его по SHA-256, закроется, обновится и запустится снова."
+                : "Эта копия распакована вручную: установщик поставит обновлённую версию в Program Files и запустит её; эта папка останется как есть.");
         string notes = UpdateService.NotesPreview(_updateInfo!);
         ShowLine(_updateNotes, string.IsNullOrWhiteSpace(notes) ? about : about + "\n\n" + Loc.T("Что нового:") + "\n" + notes);
     }
@@ -3034,7 +3104,10 @@ public sealed class ControlCenterWindow : Window
     {
         if (_updateBusy || _updateInfo is not { Ok: true, UpdateAvailable: true, Installer: not null } info) return;
         var answer = MessageBox.Show(this,
-            Loc.Format("Скачать и установить PulseEye {0}?", info.LatestText) + "\n\n" + Loc.T("PulseEye закроется, установщик заменит файлы и запустит новую версию. Настройки сохранятся."),
+            Loc.Format("Скачать и установить PulseEye {0}?", info.LatestText) + "\n\n" + Loc.T(UpdateService.InstallScope() != null
+                ? "PulseEye закроется, установщик заменит файлы и запустит новую версию. Настройки сохранятся."
+                : "Эта копия распакована вручную: установщик поставит обновлённую версию в Program Files и запустит её; эта папка останется как есть.")
+                + "\n\n" + (UpdateService.InstallScope() ?? "ZIP / Scoop → /ALLUSERS") + "\n" + UpdateService.InstallDestination,
             Loc.T("PulseEye · обновление"), MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes || _updateBusy) return;
         _updateBusy = true;

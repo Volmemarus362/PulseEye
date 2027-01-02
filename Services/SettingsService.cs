@@ -61,6 +61,13 @@ public sealed class SettingsService
     // иначе при нескольких копиях (Roaming и портативный data рядом с exe) чтение брало бы
     // свежий файл из одного каталога, а запись уходила в другой и профили расходились.
     private string? _loadedDirectory;
+    // Второй каталог из пары, между которыми возник конфликт историй отчётов. Ответ «Нет»
+    // в вопросе «Открыть отчёты из основной папки?» выбирает именно его, даже если настройки
+    // загружены из основного каталога.
+    private string? _conflictOther;
+    // Объект настроек, прочитанный при последнем Load/TryUsePrimary: в него записывается
+    // запомненный выбор источника отчётов, чтобы он попал в следующее сохранение.
+    private AppSettings? _activeSettings;
     // Резервная копия предыдущего профиля нужна для разбора редких сбоев: не переписываем её на каждое сохранение.
     private static DateTime _lastPrevCopyUtc;
 
@@ -127,12 +134,19 @@ public sealed class SettingsService
         _unreadPath = null;
         _failedPaths.Clear();
         _loadedDirectory = null;
+        _conflictOther = null;
+        SelectedReportDirectory = null;
+        _activeSettings = null;
 
         // Сначала ищем профиль текущего имени, и только если его нет вовсе — профиль SysPulse,
         // оставшийся от прежней версии. Старый каталог никогда не перекрывает новый профиль:
         // даже если файл PulseEye старше, он принадлежит действующей версии и важнее.
         var loaded = LoadFrom(_directories) ?? LoadFrom(_legacyDirectories);
-        if (loaded != null) return loaded;
+        if (loaded != null)
+        {
+            _activeSettings = loaded;
+            return loaded;
+        }
         if (IsRealProfile())
             Diag($"ПРОФИЛЬ НЕ НАЙДЕН ни в одном каталоге — загружены заводские значения; pid={Environment.ProcessId}; args=[{Args()}]; "
                 + $"суффикс={Environment.GetEnvironmentVariable("PULSEEYE_INSTANCE_SUFFIX") ?? "-"}; каталоги: {string.Join(" | ", _directories)}; "
@@ -254,6 +268,228 @@ public sealed class SettingsService
     /// в основном каталоге может снова оказаться свежее (или равнее) и профили разойдутся.
     /// При неудаче остаёмся на рабочем каталоге — настройки продолжат сохраняться туда.
     /// </summary>
+    public string? ReportConflict { get; private set; }
+    internal string? SelectedReportDirectory { get; private set; }
+    internal void SelectReports(bool primary)
+    {
+        if (ReportConflict == null || _loadedDirectory == null || _directories.Count == 0) return;
+        string primaryDir = _directories[0];
+        // «Резервная» — второй участник конфликта, а не обязательно загруженный каталог:
+        // при основном профиле настройки уже лежат в основной папке, а спросить нужно о папке
+        // с другой непустой историей того же профиля.
+        string fallbackDir = _conflictOther != null && !string.Equals(_conflictOther, primaryDir, StringComparison.OrdinalIgnoreCase)
+            ? _conflictOther : _loadedDirectory;
+        string chosen = primary ? primaryDir : fallbackDir;
+        // Preserve both originals before a selected history receives the next game.
+        LastError = null;
+        foreach (string dir in new[] { _loadedDirectory, primaryDir, fallbackDir }.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            string path = Path.Combine(dir, SessionAnalyzer.ReportsFileName);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                string backup = path + ".conflict.bak";
+                if (!File.Exists(backup)) File.Copy(path, backup);
+            }
+            catch (Exception ex)
+            {
+                // Выбор не применяем: без резервной копии не гарантировать сохранность историй.
+                LastError = path + ".conflict.bak: " + ex.Message;
+                return;
+            }
+        }
+        SelectedReportDirectory = chosen;
+        ReportConflict = null;
+        _conflictOther = null;
+        if (_activeSettings is { } settings)
+        {
+            settings.ReportSource = new ReportSourceChoice
+            {
+                ProfileId = settings.ProfileId,
+                Directory = chosen,
+                Signature = ReportSourcesSignature(settings.ProfileId),
+            };
+        }
+    }
+
+    private void SetReportConflict(string from, string to)
+    {
+        ReportConflict = from + " ↔ " + to;
+        string fromDir = Path.GetDirectoryName(from) ?? from;
+        string toDir = Path.GetDirectoryName(to) ?? to;
+        string? primary = _directories.Count > 0 ? _directories[0] : null;
+        _conflictOther = primary != null && string.Equals(fromDir, primary, StringComparison.OrdinalIgnoreCase) ? toDir : fromDir;
+    }
+
+    // Каталог считается источником истории, только если в нём есть отчёты этого же профиля.
+    private static bool IsReportSource(string dir, Guid profileId)
+    {
+        try
+        {
+            if (!File.Exists(Path.Combine(dir, SessionAnalyzer.ReportsFileName))) return false;
+            string settingsPath = Path.Combine(dir, FileName);
+            if (!File.Exists(settingsPath)) return false;
+            var parsed = Parse(File.ReadAllText(settingsPath), out _);
+            return parsed.ProfileId == profileId;
+        }
+        catch { return false; }
+    }
+
+    private static int ReportsCount(string dir)
+    {
+        try
+        {
+            string path = Path.Combine(dir, SessionAnalyzer.ReportsFileName);
+            if (!File.Exists(path)) return 0;
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+            return doc.RootElement.TryGetProperty("reports", out var reports) && reports.ValueKind == JsonValueKind.Array
+                ? reports.GetArrayLength() : 0;
+        }
+        catch { return 0; }
+    }
+
+    private static DateTime ReportsStamp(string dir)
+    {
+        try { return File.GetLastWriteTimeUtc(Path.Combine(dir, SessionAnalyzer.ReportsFileName)); }
+        catch { return DateTime.MinValue; }
+    }
+
+    /// <summary>
+    /// Отпечаток обнаруженных источников истории отчётов действующего профиля: каталоги, в
+    /// которых лежит session-reports.json этого профиля. Содержимое файлов не входит, поэтому
+    /// новая сессия в уже выбранном каталоге не сбрасывает выбор.
+    /// </summary>
+    private string ReportSourcesSignature(Guid profileId)
+    {
+        var parts = new List<string>();
+        foreach (string dir in _directories)
+        {
+            if (IsReportSource(dir, profileId)) parts.Add(dir.ToLowerInvariant());
+        }
+        parts.Sort(StringComparer.Ordinal);
+        return string.Join("|", parts);
+    }
+
+    private string? RememberedReportSource(AppSettings settings)
+    {
+        if (settings.ReportSource is not { } choice || settings.ProfileId == Guid.Empty) return null;
+        if (choice.ProfileId != settings.ProfileId) return null;
+        string? dir = _directories.FirstOrDefault(d => string.Equals(d, choice.Directory, StringComparison.OrdinalIgnoreCase));
+        if (dir == null) return null;
+        if (!string.Equals(choice.Signature, ReportSourcesSignature(settings.ProfileId), StringComparison.Ordinal)) return null;
+        return dir;
+    }
+
+    /// <summary>
+    /// Приводит историю отчётов каталогов действующего профиля в согласованное состояние:
+    /// применяет запомненный выбор, переносит единственную историю того же профиля в основной
+    /// каталог или сообщает о конфликте двух непустых историй. Возвращает false, только когда
+    /// профиль из запасного каталога нельзя перенести в основной (конфликт или ошибка записи).
+    /// </summary>
+    private bool ResolveReports(AppSettings settings)
+    {
+        SelectedReportDirectory = null;
+        ReportConflict = null;
+        _conflictOther = null;
+        if (settings.ProfileId != Guid.Empty && RememberedReportSource(settings) is { } remembered)
+        {
+            SelectedReportDirectory = remembered;
+            return true;
+        }
+        if (_loadedDirectory == null || _directories.Count == 0) return true;
+        string primary = _directories[0];
+        if (!string.Equals(_loadedDirectory, primary, StringComparison.OrdinalIgnoreCase))
+        {
+            // Профиль пришёл из запасного каталога: его историю тянем в основной, как и раньше.
+            if (!_directories.Contains(_loadedDirectory, StringComparer.OrdinalIgnoreCase)) return true;
+            return StageReports(_loadedDirectory, primary, settings.ProfileId);
+        }
+        if (settings.ProfileId == Guid.Empty) return true;
+        // Настройки уже в основном каталоге, но историю могли писать и в запасные каталоги:
+        // проверяем их независимо от того, откуда пришли настройки.
+        var others = new List<(string Dir, DateTime Stamp)>();
+        foreach (string dir in _directories.Skip(1))
+        {
+            if (!IsReportSource(dir, settings.ProfileId) || ReportsCount(dir) == 0) continue;
+            others.Add((dir, ReportsStamp(dir)));
+        }
+        if (others.Count == 0) return true;
+        others.Sort((a, b) =>
+        {
+            int byStamp = b.Stamp.CompareTo(a.Stamp);
+            return byStamp != 0 ? byStamp : _directories.IndexOf(a.Dir).CompareTo(_directories.IndexOf(b.Dir));
+        });
+        if (ReportsCount(primary) == 0)
+        {
+            // Основная история пуста, а у того же профиля есть готовая история в запасном
+            // каталоге: переносим самую свежую, чтобы отчёты не пропадали из-за свежести настроек.
+            var pick = others[0];
+            if (!StageReports(pick.Dir, primary, settings.ProfileId)) return true;
+            others.RemoveAt(0);
+            if (others.Count == 0) return true;
+        }
+        // Две непустые истории одного профиля не смешиваем: выбор за пользователем.
+        string other = others[0].Dir;
+        SetReportConflict(Path.Combine(other, SessionAnalyzer.ReportsFileName), Path.Combine(primary, SessionAnalyzer.ReportsFileName));
+        return true;
+    }
+
+    private bool StageReports(string source, string target, Guid profileId)
+    {
+        string from = Path.Combine(source, SessionAnalyzer.ReportsFileName);
+        string to = Path.Combine(target, SessionAnalyzer.ReportsFileName);
+        if (!File.Exists(from))
+        {
+            if (File.Exists(to))
+            {
+                SetReportConflict(from, to);
+                return false;
+            }
+            return true;
+        }
+        try
+        {
+            string targetSettings = Path.Combine(target, FileName);
+            if (File.Exists(targetSettings))
+            {
+                var existing = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(targetSettings), Options);
+                if (profileId == Guid.Empty || existing?.ProfileId != profileId)
+                {
+                    SetReportConflict(from, to);
+                    return false;
+                }
+            }
+            var bytes = File.ReadAllBytes(from);
+            using var doc = JsonDocument.Parse(bytes);
+            var reports = doc.RootElement.GetProperty("reports");
+            if (reports.GetArrayLength() == 0 && !File.Exists(to)) return true;
+            bool replaceEmpty = File.Exists(to);
+            if (replaceEmpty)
+            {
+                var original = File.ReadAllBytes(to);
+                if (bytes.SequenceEqual(original)) return true;
+                using var other = JsonDocument.Parse(original);
+                if (other.RootElement.GetProperty("reports").GetArrayLength() != 0)
+                {
+                    SetReportConflict(from, to);
+                    return false;
+                }
+                File.Copy(to, to + "." + Guid.NewGuid().ToString("N") + ".bak");
+            }
+            Directory.CreateDirectory(target);
+            string tmp = to + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllBytes(tmp, bytes);
+                if (!File.ReadAllBytes(tmp).SequenceEqual(bytes)) throw new IOException(from);
+                File.Move(tmp, to, replaceEmpty);
+            }
+            finally { File.Delete(tmp); }
+            return true;
+        }
+        catch (Exception ex) { LastError = ex.Message; SetReportConflict(from, to); return false; }
+    }
+
     public bool TryUsePrimary(AppSettings settings)
     {
         // Нечитаемый при запуске профиль не перекрываем даже копией запасного профиля:
@@ -264,10 +500,20 @@ public sealed class SettingsService
             return false;
         }
         if (_loadedDirectory == null || _directories.Count == 0) return false;
+        _activeSettings = settings;
         string primary = _directories[0];
-        if (string.Equals(_loadedDirectory, primary, StringComparison.OrdinalIgnoreCase)) return true;
+        bool loadedIsPrimary = string.Equals(_loadedDirectory, primary, StringComparison.OrdinalIgnoreCase);
         LastSavePath = null;
         LastError = null;
+        ReportConflict = null;
+        _conflictOther = null;
+        if (loadedIsPrimary)
+        {
+            // Раньше здесь был ранний выход, и история отчётов в запасных каталогах не
+            // проверялась, если свежее по штампу оказались настройки основного каталога.
+            ResolveReports(settings);
+            return true;
+        }
         string json;
         try { json = JsonSerializer.Serialize(settings, Options); }
         catch (Exception ex)
@@ -276,6 +522,7 @@ public sealed class SettingsService
             TryLog("сериализация: " + ex.Message);
             return false;
         }
+        if (_directories.Contains(_loadedDirectory, StringComparer.OrdinalIgnoreCase) && !ResolveReports(settings)) return false;
         if (TrySaveTo(primary, json))
         {
             _loadedDirectory = primary;
@@ -363,7 +610,30 @@ public sealed class SettingsService
         catch (Exception ex) { TryLog($"не удалось скопировать {path}: {ex.Message}"); return "—"; }
     }
 
+    private readonly object _saveSync = new();
+    private Task _pending = Task.CompletedTask;
+
+    internal Task<bool> QueueSave(AppSettings snapshot)
+    {
+        lock (_saveSync)
+        {
+            var write = _pending.ContinueWith(_ => SaveCore(snapshot), CancellationToken.None,
+                TaskContinuationOptions.None, TaskScheduler.Default);
+            _pending = write;
+            return write;
+        }
+    }
+
     public bool Save(AppSettings settings)
+    {
+        lock (_saveSync)
+        {
+            _pending.GetAwaiter().GetResult();
+            return SaveCore(settings);
+        }
+    }
+
+    private bool SaveCore(AppSettings settings)
     {
         LastSavePath = null;
         LastError = null;
@@ -379,9 +649,15 @@ public sealed class SettingsService
         }
         // Штамп — единственный надёжный признак свежести профиля: время файла меняют
         // копирование, синхронизация и переустановка, а штамп меняется только при сохранении.
-        settings.SavedAtUtc = DateTime.UtcNow;
+        if (settings.ProfileId == Guid.Empty) settings.ProfileId = Guid.NewGuid();
+        var stamp = DateTime.UtcNow;
         string json;
-        try { json = JsonSerializer.Serialize(settings, Options); }
+        try
+        {
+            var copy = settings.Clone();
+            copy.SavedAtUtc = stamp;
+            json = JsonSerializer.Serialize(copy, Options);
+        }
         catch (Exception ex)
         {
             LastError = ex.Message;
@@ -394,7 +670,19 @@ public sealed class SettingsService
 
         foreach (var dir in SaveOrder())
         {
-            if (TrySaveTo(dir, json)) return true;
+            if (SelectedReportDirectory == null && _loadedDirectory != null && _directories.Contains(_loadedDirectory, StringComparer.OrdinalIgnoreCase)
+                && !string.Equals(dir, _loadedDirectory, StringComparison.OrdinalIgnoreCase)
+                && !StageReports(_loadedDirectory, dir, settings.ProfileId))
+            {
+                LastError = ReportConflict;
+                continue;
+            }
+            if (TrySaveTo(dir, json))
+            {
+                settings.SavedAtUtc = stamp;
+                LastError = null;
+                return true;
+            }
         }
         if (IsRealProfile()) Diag($"СОХРАНЕНИЕ НЕ УДАЛОСЬ: {LastError}; {Fingerprint(settings)}");
         return false;
@@ -407,6 +695,15 @@ public sealed class SettingsService
     /// выполняется. После успеха профиль закрепляется в основном каталоге, блокировка снимается.
     /// </summary>
     public bool ForceSave(AppSettings settings)
+    {
+        lock (_saveSync)
+        {
+            _pending.GetAwaiter().GetResult();
+            return ForceSaveCore(settings);
+        }
+    }
+
+    private bool ForceSaveCore(AppSettings settings)
     {
         LastSavePath = null;
         LastError = null;
@@ -429,9 +726,15 @@ public sealed class SettingsService
             }
             backups.Add(copy);
         }
-        settings.SavedAtUtc = DateTime.UtcNow;
+        if (settings.ProfileId == Guid.Empty) settings.ProfileId = Guid.NewGuid();
+        var stamp = DateTime.UtcNow;
         string json;
-        try { json = JsonSerializer.Serialize(settings, Options); }
+        try
+        {
+            var copy = settings.Clone();
+            copy.SavedAtUtc = stamp;
+            json = JsonSerializer.Serialize(copy, Options);
+        }
         catch (Exception ex)
         {
             LastError = ex.Message;
@@ -445,6 +748,7 @@ public sealed class SettingsService
             if (backups.Count > 0 && LastError != null) LastError += "; backup: " + string.Join("; ", backups);
             return false;
         }
+        settings.SavedAtUtc = stamp;
         _loadedDirectory = primary;
         _unreadPath = null;
         _failedPaths.Remove(dest);
@@ -502,6 +806,7 @@ public sealed class SettingsService
             }
             File.Move(tmp, dest, overwrite: true);
             LastSavePath = dest;
+            LastError = null;
             }
             finally
             {
@@ -572,7 +877,7 @@ public sealed class SettingsService
         $"theme={s.Theme}/{s.Format}/{s.VerticalTheme}/{s.HorizontalTheme} ui={s.UiStyle} scale={s.Scale} opacity={s.BackgroundOpacity} "
         + $"compact={s.Compact}({s.CompactWidth}x{s.CompactHeight}) window={s.WindowWidth}x{s.WindowHeight}@{s.WindowLeft},{s.WindowTop} "
         + $"autoStart={s.AutoStart} clock={s.ShowClock} hid={s.ShowHidBattery} ping={s.PingEnabled}/{s.PingTargetHost} "
-        + $"strip={s.TaskbarStripEnabled}/{s.TaskbarStripStyle}/{s.TaskbarStripCompact}/[{string.Join(",", s.TaskbarStripMetrics)}] "
+        + $"strip={s.TaskbarStripEnabled}/{s.TaskbarStripStyle}/{s.TaskbarStripCompact}/{s.TaskbarStripSyncWithWidget}/[{string.Join(",", s.TaskbarStripMetrics)}] widgetDisabled={s.WidgetDisabled} "
         + $"disabled=[{string.Join(",", s.DisabledMetrics)}] order={s.MetricOrder.Count} top={s.TopProcessCount} lang={s.Language} "
         + $"potato={s.PotatoMode} web={s.WebPanelEnabled}:{s.WebPanelPort} games={s.GameProfiles.Count}";
 

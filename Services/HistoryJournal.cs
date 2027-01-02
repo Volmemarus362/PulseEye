@@ -47,7 +47,7 @@ public sealed record HistorySample
         return new HistorySample
         {
             Timestamp = at ?? DateTime.Now,
-            CpuLoadPercent = Finite(snapshot.CpuLoad),
+            CpuLoadPercent = snapshot.CpuLoadOk ? Finite(snapshot.CpuLoad) : null,
             CpuTempC = Positive(snapshot.CpuTempC),
             RamLoadPercent = ram ? Finite(snapshot.RamLoadPercent) : null,
             RamUsedGb = ram ? Finite(snapshot.RamUsedGb) : null,
@@ -96,7 +96,7 @@ public enum HistoryMetric
 }
 
 /// <summary>Итоги по всем сэмплам окна, в которых показатель был.</summary>
-public readonly record struct HistoryStats(int Count, double Min, double Average, double Max);
+public readonly record struct HistoryStats(int Count, double Min, double Average, double Max, double Last = 0);
 
 /// <summary>
 /// Кольцевой журнал сэмплов с фиксированной частотой (по умолчанию 1 с) и окном хранения
@@ -220,6 +220,7 @@ public sealed class HistoryJournal
             _count = keep;
             CapacitySamples = newCap;
             Retention = clamped;
+            TrimUnsafe();
         }
     }
 
@@ -282,16 +283,17 @@ public sealed class HistoryJournal
     public HistoryStats? GetStats(TimeSpan window, HistoryMetric metric, DateTime? nowLocal = null)
     {
         int count = 0;
-        double min = double.PositiveInfinity, max = double.NegativeInfinity, sum = 0;
+        double min = double.PositiveInfinity, max = double.NegativeInfinity, sum = 0, last = 0;
         foreach (var sample in GetLast(window, nowLocal))
         {
             if (GetMetric(sample, metric) is not double v || !double.IsFinite(v)) continue;
             count++;
+            last = v;
             sum += v;
             min = Math.Min(min, v);
             max = Math.Max(max, v);
         }
-        return count > 0 ? new HistoryStats(count, min, sum / count, max) : null;
+        return count > 0 ? new HistoryStats(count, min, sum / count, max, last) : null;
     }
 
     /// <summary>
@@ -314,7 +316,7 @@ public sealed class HistoryJournal
         }
         if (maxPoints == 1) return new[] { samples[n - 1] };
 
-        int bucketCount = Math.Max(1, maxPoints / 2);
+        int bucketCount = Math.Max(1, (maxPoints - 2) / 2);
         DateTime t0 = samples[0].Timestamp, t1 = samples[n - 1].Timestamp;
         double span = (t1 - t0).TotalSeconds;
         var result = new List<HistorySample>(maxPoints);
@@ -344,6 +346,8 @@ public sealed class HistoryJournal
 
             idx = end;
         }
+        if (result.Count < maxPoints && result[^1] != samples[^1]) result.Add(samples[^1]);
+        if (result.Count < maxPoints && result[0] != samples[0]) result.Insert(0, samples[0]);
         return result;
     }
 

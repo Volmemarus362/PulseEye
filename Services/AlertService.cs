@@ -57,9 +57,10 @@ public sealed class AlertService
     }
 
     /// <summary>Проверяет очередной снимок датчиков и возвращает новые сработавшие алерты.</summary>
+    private DateTime _lastObservation;
     public IReadOnlyList<AlertEvent> Evaluate(SensorSnapshot s, AppSettings cfg)
     {
-        if (!cfg.AlertsEnabled) return Array.Empty<AlertEvent>();
+        if (!cfg.AlertsEnabled) { lock (_sync) _zeroRpmSince = null; return Array.Empty<AlertEvent>(); }
         var fired = new List<AlertEvent>();
         DateTime nowUtc = _clock();
 
@@ -76,7 +77,7 @@ public sealed class AlertService
                 lock (_sync)
                 {
                     if (dev.IsCharging == true || dev.Percent.Value > cfg.AlertBatteryPercent + BatteryHysteresis) _lowBattery.Remove(key);
-                    first = low && _lowBattery.Add(key);
+                    first = low && (!_lastFiredUtc.TryGetValue(key, out var last) || nowUtc - last >= _cooldown) && _lowBattery.Add(key);
                 }
                 if (first)
                 {
@@ -128,10 +129,12 @@ public sealed class AlertService
         // 5. Остановка вентилятора GPU: карта горячая, обороты заданы, а датчик показывает 0.
         // Без датчика оборотов судить не о чем, а кратковременный 0 бывает при раскрутке, поэтому нужны 10 секунд подряд.
         bool stalled = cfg.AlertFanZeroRpm && s.GpuTempOk && s.GpuFanRpmKnown && s.GpuFanCount > 0
-            && s.GpuTemp >= 70 && s.GpuLoad >= 50 && s.GpuFanPercent >= 25 && s.GpuFanRpm <= 1;
+            && s.GpuTemp >= 70 && s.GpuLoad >= 50 && s.GpuFanPercent >= 25 && s.GpuFanRpm == 0;
         bool confirmed;
         lock (_sync)
         {
+            if (nowUtc < _lastObservation || nowUtc - _lastObservation > TimeSpan.FromSeconds(3)) _zeroRpmSince = null;
+            _lastObservation = nowUtc;
             _zeroRpmSince = stalled ? _zeroRpmSince ?? nowUtc : null;
             confirmed = _zeroRpmSince is DateTime since && nowUtc - since >= ZeroRpmDelay;
         }

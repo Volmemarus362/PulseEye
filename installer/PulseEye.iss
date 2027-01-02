@@ -1,7 +1,7 @@
 ; Inno Setup 6 — установщик PulseEye для Windows 10/11 x64.
-; Сборка: ISCC.exe /DMyAppVersion=4.0.7 installer\PulseEye.iss (публикация должна уже лежать в publish\)
+; Сборка: ISCC.exe /DMyAppVersion=4.0.8 installer\PulseEye.iss (публикация должна уже лежать в publish\)
 #ifndef MyAppVersion
-#define MyAppVersion "4.0.7"
+#define MyAppVersion "4.0.8"
 #endif
 #define MyAppName "PulseEye"
 #define MyAppExeName "PulseEye.exe"
@@ -30,7 +30,7 @@ DisableProgramGroupPage=yes
 DisableWelcomePage=no
 AllowNoIcons=yes
 PrivilegesRequired=admin
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=dialog commandline
 UsePreviousPrivileges=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -90,6 +90,8 @@ russian.CloseToUninstall=PulseEye сейчас работает. Закрыть 
 english.CloseToUninstall=PulseEye is running. Close it and continue uninstalling?
 russian.StillRunning=PulseEye не закрылся. Выйдите из него через значок в области уведомлений и нажмите «Повтор».
 english.StillRunning=PulseEye is still running. Exit it from the notification area icon, then click Retry.
+russian.AutostartSyncFailed=Не удалось изменить автозапуск PulseEye. Проверьте его вручную в Диспетчере задач → Автозагрузка или в настройках PulseEye (трей → Настройки). Установка завершена.
+english.AutostartSyncFailed=PulseEye could not change its auto-start setting. Check it manually in Task Manager > Startup apps, or in PulseEye (tray > Settings). Installation is complete.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
@@ -104,8 +106,9 @@ Name: "{group}\{cm:UninstallProgram,PulseEye}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\PulseEye"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--enable-autostart"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,PulseEye}"; Tasks: autostart; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,PulseEye}"; Tasks: not autostart; Flags: nowait postinstall skipifsilent
+; Выбор пункта «Автозапуск» применяет CurStepChanged(ssPostInstall) в [Code]: он ждёт код возврата
+; программы и сообщает пользователю, если Windows или профиль настроек автозапуск не приняли.
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,PulseEye}"; Flags: nowait postinstall skipifsilent
 ; Обновление из самой программы: вернуть её на экран, не меняя выбранный пользователем автозапуск.
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: IsSilentUpdate
 
@@ -131,6 +134,40 @@ begin
   for I := 1 to ParamCount do
     if CompareText(ParamStr(I), '/RUN') = 0 then
       Result := True;
+end;
+
+{ Записать выбор автозапуска в Windows и в профиль одной командой программы.
+  ExecAsOriginalUser — то же, что runasoriginaluser у прежней записи [Run]: запись HKCU Run
+  и папка автозагрузки принадлежат пользователю, который запустил установщик. }
+function SyncAutostart(Enabled: Boolean): Boolean;
+var
+  Params: String;
+  Code: Integer;
+begin
+  if Enabled then
+    Params := '--installer-startup-on'
+  else
+    Params := '--installer-startup-off';
+  Result := False;
+  if not ExecAsOriginalUser(ExpandConstant('{app}\{#MyAppExeName}'), Params,
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+    Exit;
+  Result := Code = 0;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Wanted: Boolean;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  { Тихая установка и обновление из самой программы автозапуск не меняют: выбор
+    остаётся тем, что записан в профиле. }
+  if WizardSilent then
+    Exit;
+  Wanted := WizardIsTaskSelected('autostart');
+  if not SyncAutostart(Wanted) then
+    SuppressibleMsgBox(CustomMessage('AutostartSyncFailed'), mbError, MB_OK, IDOK);
 end;
 
 function WaitForAppExit(Seconds: Integer): Boolean;

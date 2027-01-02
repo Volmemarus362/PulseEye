@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.IO;
@@ -112,7 +113,18 @@ public static class UpdateService
             if (!resp.IsSuccessStatusCode) return null;
             string xml = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             var result = ParseReleasesFeed(xml, CurrentVersion);
-            return result.Ok ? result : null;
+            if (!result.Ok) return null;
+            if (result.UpdateAvailable && result.Installer is { } setup && result.Checksums is { } sums)
+            {
+                foreach (var asset in new[] { setup, sums })
+                {
+                    using var probe = new HttpRequestMessage(HttpMethod.Head, asset.DownloadUrl);
+                    using var response = await Http.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode)
+                        return Success(CurrentVersion, result.LatestVersion!, result.ReleaseTitle ?? "", "", result.ReleaseUrl ?? ReleasesPage, null, null);
+                }
+            }
+            return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception)
@@ -145,7 +157,7 @@ public static class UpdateService
                     int end = candidate.IndexOfAny(new[] { '?', '#' });
                     if (end >= 0) candidate = candidate[..end];
                     candidate = Uri.UnescapeDataString(candidate);
-                    if (candidate.Length == 0 || candidate.Contains('/') || !TryParseTag(candidate, out _)) continue;
+                    if (candidate.Length == 0 || candidate.Contains('-') || candidate.Contains('/') || !TryParseTag(candidate, out _)) continue;
                     tag = candidate;
                     title = entry.Element(atom + "title")?.Value ?? candidate;
                     page = IsTrustedDownloadUrl(href) || href.StartsWith(ReleasesPage + "/tag/", StringComparison.OrdinalIgnoreCase) ? href : ReleasesPage;
@@ -259,14 +271,78 @@ public static class UpdateService
             throw new LocException("Недоверенный адрес загрузки обновления: допускаются только HTTPS-ссылки GitHub.");
     }
 
+    /// <summary>AppId установщика; обязан совпадать с AppId в installer/PulseEye.iss.</summary>
+    public const string InstallerAppId = "{4F8E1D42-7B19-4C0D-9A5E-2E6B8F31C7D4}";
+
     /// <summary>
-    /// Эта копия поставлена установщиком, значит он обновит именно её. Распакованный архив или пакет Scoop
-    /// установщик не заменит, а поставит рядом вторую программу — такие копии обновляются со страницы релиза.
+    /// Эта копия поставлена установщиком, если рядом с exe лежит его unins*.exe или каталог exe записан как
+    /// InstallLocation в списке установленных программ. Второе важно, когда файлы установки обновили копированием
+    /// поверх папки и unins*.exe пропал: установщик всё равно обновит именно эту копию.
     /// </summary>
     public static bool IsInstalledCopy(string? directory = null)
     {
+        if (InstallScope(directory) != null) return true;
         try { return Directory.EnumerateFiles(directory ?? AppContext.BaseDirectory, "unins*.exe").Any(); }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// Область установки для тихого обновления: копия, каталог которой записан в списке установленных
+    /// программ как /ALLUSERS (HKLM) или /CURRENTUSER (HKCU). null — копия не из установщика (ZIP, Scoop)
+    /// или запись ведёт в другой каталог. lookUp подменяется в тестах (имитация реестра).
+    /// </summary>
+    internal static string? InstallScope(string? directory = null, Func<RegistryHive, RegistryView, string?>? lookUp = null)
+    {
+        string dir;
+        try { dir = Path.GetFullPath(directory ?? AppContext.BaseDirectory); } catch { return null; }
+
+        string expected = TrimDirectory(dir);
+        foreach (RegistryHive hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+            foreach (RegistryView view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                string? location;
+                try { location = lookUp != null ? lookUp(hive, view) : ReadInstallLocation(hive, view); }
+                catch { continue; }
+                if (location == null || location.Trim().Length == 0) continue;
+                string actual;
+                try { actual = TrimDirectory(Path.GetFullPath(location)); } catch { continue; }
+                if (string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                    return hive == RegistryHive.CurrentUser ? "/CURRENTUSER" : "/ALLUSERS";
+            }
+        return null;
+    }
+
+    private static string? ReadInstallLocation(RegistryHive hive, RegistryView view)
+    {
+        using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+        using var key = baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + InstallerAppId + "_is1");
+        return key?.GetValue("InstallLocation") as string;
+    }
+
+    /// <summary>Ключ установщика для копии, не записанной в реестре (ZIP, Scoop): как и раньше — для всех пользователей.</summary>
+    internal static string ResolveInstallScope(string? scope) => scope ?? "/ALLUSERS";
+
+    /// <summary>
+    /// Каталог, который получит тихое обновление. Установленная копия (область известна из реестра) обновляется
+    /// на месте: её путь сохраняется, включая пробелы и кириллицу. Переносная копия (ZIP, Scoop) ставится
+    /// в ProgramFiles\PulseEye.
+    /// </summary>
+    internal static string ResolveInstallDestination(string? scope, string runningDirectory, string? programFiles = null)
+    {
+        if (scope != null)
+        {
+            try { return TrimDirectory(Path.GetFullPath(runningDirectory)); }
+            catch { return TrimDirectory(runningDirectory); }
+        }
+        return Path.Combine(programFiles ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PulseEye");
+    }
+
+    internal static string InstallDestination => ResolveInstallDestination(InstallScope(), AppContext.BaseDirectory);
+
+    internal static string TrimDirectory(string path)
+    {
+        string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return trimmed.Length == 2 && trimmed[1] == ':' ? trimmed + Path.DirectorySeparatorChar : trimmed;
     }
 
     /// <summary>Скачивает установщик в папку обновлений приложения и сверяет SHA-256 с SHA256SUMS.txt релиза.</summary>
@@ -363,7 +439,7 @@ public static class UpdateService
           $sha.Dispose()
           if ($actual -eq $env:PULSEEYE_UPDATE_SHA256) {
             $log = '/LOG="' + $env:PULSEEYE_UPDATE_SETUP + '.log"'
-            $p = Start-Process -FilePath $env:PULSEEYE_UPDATE_SETUP -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/UPDATE=1',$log -PassThru -ErrorAction Stop
+            $p = Start-Process -FilePath $env:PULSEEYE_UPDATE_SETUP -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/UPDATE=1',$env:PULSEEYE_UPDATE_SCOPE,('/DIR="' + $env:PULSEEYE_UPDATE_DIR + '"'),$log -PassThru -ErrorAction Stop
             $lock.Dispose(); $lock = $null
             $null = $p.Handle
             $p.WaitForExit()
@@ -400,6 +476,9 @@ public static class UpdateService
         psi.ArgumentList.Add(encoded);
         psi.Environment["PULSEEYE_UPDATE_PID"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         psi.Environment["PULSEEYE_UPDATE_EXE"] = Environment.ProcessPath ?? "";
+        string? scope = InstallScope();
+        psi.Environment["PULSEEYE_UPDATE_SCOPE"] = ResolveInstallScope(scope);
+        psi.Environment["PULSEEYE_UPDATE_DIR"] = ResolveInstallDestination(scope, AppContext.BaseDirectory);
         psi.Environment["PULSEEYE_UPDATE_SETUP"] = setup;
         psi.Environment["PULSEEYE_UPDATE_SHA256"] = expectedSha;
         using var started = Process.Start(psi) ?? throw new LocException("Windows не запустила установку обновления.");

@@ -10,53 +10,49 @@ using FontWeights = System.Windows.FontWeights;
 namespace PulseEye.Themes;
 
 /// <summary>
-/// Компактная полоска-пилюля: от 340×40 до 660×60. Всё содержимое векторное и живое:
-/// слева бренд (исчезает первым), затем плотная группа показателей, справа время и кнопки.
-/// Никакого «равномерного растягивания» — расстояние между GPU и CPU остаётся минимальным.
+/// Компактная строка в стиле HTML-макета: знак без названия, разделитель, плотные группы
+/// показателей с иконками-плитками, часы-чип и кнопки. Адаптируется по ширине и высоте
+/// (660×60, 400×40, 320×40), сохраняя масштабирование и кликабельные зоны кнопок.
 /// </summary>
 internal static class StudioCompact
 {
     public static Rect? Toggle, Hide, Center, Battery;
+
     private static readonly Color CT = Painter.Col(45, 212, 191);
     private static readonly Color CB = Painter.Col(56, 189, 248);
     private static readonly Color CG = Painter.Col(52, 211, 153);
 
-    private sealed class Metrics
+    private sealed class Metric
     {
-        public bool Fps, GpuLoad, GpuTemp, CpuLoad, CpuTemp, Hid;
-        public bool Gpu => GpuLoad || GpuTemp;
-        public bool Cpu => CpuLoad || CpuTemp;
-        public bool Any => Fps || Gpu || Cpu || Hid;
+        public string Kind = "";
+        public string Main = "";
+        public bool HasUnit;
+        public string? Temp;
+        public string Label = "";
+        public Color Accent;
+        public Color ValueColor;
+        public Color TempColor;
+        public double Width;
     }
 
     private sealed class Layout
     {
-        public double Tile, ValueFont, TempFont, LabelFont, Gap, IconGap, TempGap, Start, Total, ExtraGap;
-        public double FpsW, GpuW, CpuW, HidW;
-        public List<(WirelessBatteryInfo Device, double Width)> Devices = new();
-        public bool ShowClock, Brand, SecondaryTemps, ShowFps, ShowGpu, ShowCpu;
-        public double ClockX, ClockW, ContentRight;
+        public bool ShowBrand, ShowClock;
+        public string Hint = "";
+        public double HintX, HintFont;
+        public double Base, Fit, Tile, IconGap, ValFont, UnitFont, TempFont, LabelFont, LabelTracking, LabelGap;
+        public double Gap, Mark, ChipH, ChipFont, ClockX, ClockW, ClockIcon, ClockPad, ClockInnerGap;
+        public double ContentLeft, ContentRight, MetricsTotal, MetricsStart, MetricGap;
+        public List<Metric> Metrics = new();
+        public Rect? HideRect, ToggleRect, CenterRect, BatteryRect, ClockRect;
     }
 
-    private static Metrics Read(AppSettings cfg)
-    {
-        // Ядро полоски — FPS, ЦП и ГП с температурами — не зависит от выключенных общих показателей.
-        return new Metrics { Fps = true, GpuLoad = true, GpuTemp = true, CpuLoad = true, CpuTemp = true };
-    }
-
-    private static string GpuMain(SensorSnapshot s, Metrics m)
-    {
-        if (m.GpuLoad) return s.GpuOk ? Fmt.N(Math.Round(s.GpuLoad)) + "%" : "—";
-        return m.GpuTemp && s.GpuTempOk ? Fmt.N(s.GpuTemp) + "°C" : "—";
-    }
-    private static string CpuMain(SensorSnapshot s, Metrics m)
-    {
-        if (m.CpuLoad) return Fmt.N(Math.Round(s.CpuLoad)) + "%";
-        return m.CpuTemp && s.CpuTempC.HasValue ? Fmt.N(s.CpuTempC.Value) + "°C" : "—";
-    }
-    private static string GpuTempText(SensorSnapshot s) => s.GpuTempOk ? Fmt.N(s.GpuTemp) + "°" : "—";
-    private static string CpuTempText(SensorSnapshot s) => s.CpuTempC.HasValue ? Fmt.N(s.CpuTempC.Value) + "°" : "—";
+    private static string GpuMain(SensorSnapshot s) => s.GpuOk ? Fmt.N(Math.Round(s.GpuLoad)) : "—";
+    private static string CpuMain(SensorSnapshot s) => s.CpuLoadOk ? Fmt.N(Math.Round(s.CpuLoad)) : "—";
     private static string FpsMain(SensorSnapshot s) => s.FpsOk ? Fmt.N(Math.Round(s.Fps)) : "—";
+    private static string GpuTempText(SensorSnapshot s) => s.GpuTempOk ? Fmt.N(s.GpuTemp) : "—";
+    private static string CpuTempText(SensorSnapshot s) => s.CpuTempC.HasValue ? Fmt.N(s.CpuTempC.Value) : "—";
+
     private static string DeviceLabel(WirelessBatteryInfo device) => Loc.T(device.DeviceKind switch
     {
         "keyboard" => "КЛАВИАТУРА",
@@ -65,72 +61,244 @@ internal static class StudioCompact
         _ => "МЫШЬ",
     });
 
-    private static double TextW(Painter p, string text, double size, FontWeight w, string fam) => p.MakeText(text, size, Painter.Br(Colors.White), w, fam).Width;
+    private static double TextW(Painter p, string text, double size, FontWeight w, string fam)
+        => p.MakeText(text, size, Painter.Br(Colors.White), w, fam).Width;
 
-    private static Layout MeasureLayout(Painter p, StudioLook k, double w, double h, StudioHeader hd, SensorSnapshot s, Metrics m,
-        IReadOnlyList<WirelessBatteryInfo> batteries, int shown, int first, double scale, bool clockEnabled, bool secondaryTemps)
+    private static double TrackedWidth(Painter p, string text, double size, FontWeight w, string fam, double tracking)
     {
-        double tile = Math.Clamp(h * 0.485, 20.5, 28.5) * scale;
-        double valFont = Math.Clamp(h * 0.30, 12.8, 17.2) * scale;
-        double tempFont = Math.Max(8.2, valFont * 0.69);
-        double labelFont = Math.Clamp(h * 0.132, 6.5, 8.0) * Math.Max(0.9, scale);
-        double iconGap = Math.Clamp(h * 0.11, 4.2, 6.5) * Math.Max(0.86, scale);
-        double tempGap = Math.Clamp(h * 0.055, 2.4, 3.8);
-        double gap = Math.Clamp(h * 0.19, 8.0, 12.0) * Math.Max(0.60, scale);
-        double W(string main, string label, string? temp)
+        double total = 0;
+        for (int i = 0; i < text.Length; i++)
+            total += TextW(p, text[i].ToString(), size, w, fam) + (i > 0 ? tracking : 0);
+        return total;
+    }
+
+    private static Color LabelInk(StudioLook k, Color accent)
+        => k.Light ? Painter.Mix(accent, Colors.Black, 0.34) : Painter.Mix(accent, Colors.White, 0.16);
+
+    private static Color TileInk(StudioLook k, Color accent)
+        => k.Light ? Painter.Mix(accent, Colors.Black, 0.28) : Painter.Mix(accent, Colors.White, 0.12);
+
+    private static double ClockW(Painter p, StudioLook k, double baseScale, double fit, double clockFont)
+    {
+        string clock = "00:00:00";
+        double pad = Math.Max(5, 9 * baseScale * fit);
+        double icon = Math.Max(9, 12 * baseScale * fit);
+        double gap = Math.Max(3, 5 * baseScale * fit);
+        double text = TextW(p, clock, clockFont, FontWeights.Medium, k.Num);
+        return pad * 2 + icon + gap + text;
+    }
+
+    private static double ButtonSize(double baseScale, double fit)
+        => Math.Clamp(24 * baseScale * fit, 16, 26);
+
+    private static double OuterGap(double baseScale, double fit)
+        => Math.Max(4, 8 * baseScale * fit);
+
+    private static Layout? TryLayout(Painter p, StudioLook k, double w, double h, StudioLook _, SensorSnapshot s, AppSettings cfg,
+        IReadOnlyList<WirelessBatteryInfo> batteries, int shown, int rotatingFirst, bool showTemps, bool withBrand, double fit, double baseScale)
+    {
+        double cy = h / 2;
+        double padL = Math.Max(6, 12 * baseScale * fit);
+        double padR = Math.Max(6, 10 * baseScale * fit);
+        double bs = ButtonSize(baseScale, fit);
+        double bgap = Math.Max(3, 4 * baseScale * fit);
+        double gap = OuterGap(baseScale, fit);
+
+        // Кнопки: справа налево — центр, батарея HID, свернуть/развернуть, скрыть.
+        double bx = w - padR - bs;
+        double by = cy - bs / 2;
+        Rect center = new(bx, by, bs, bs);
+        bx -= bs + bgap;
+        Rect battery = new(bx, by, bs, bs);
+        bx -= bs + bgap;
+        Rect toggle = new(bx, by, bs, bs);
+        Rect? hide = null;
+        double buttonsLeft = toggle.X;
+        if (cfg.HideTongueEnabled)
         {
-            double mainW = TextW(p, main, valFont, FontWeights.Bold, k.Num);
-            double labelW = TextW(p, label, labelFont, FontWeights.SemiBold, "Segoe UI");
-            double secW = temp != null ? tempGap + TextW(p, temp, tempFont, FontWeights.Bold, k.Num) : 0;
-            return tile + iconGap + Math.Max(Math.Max(mainW + secW, labelW), 1);
+            bx -= bs + bgap;
+            hide = new Rect(bx, by, bs, bs);
+            buttonsLeft = bx;
         }
-        double fpsW = m.Fps ? W(FpsMain(s), "FPS", null) : 0;
-        string? gTemp = secondaryTemps && m.GpuLoad && m.GpuTemp ? GpuTempText(s) : null;
-        string? ctemp = secondaryTemps && m.CpuLoad && m.CpuTemp ? CpuTempText(s) : null;
-        double gpuW = m.Gpu ? W(GpuMain(s, m), "GPU", gTemp) : 0;
-        double cpuW = m.Cpu ? W(CpuMain(s, m), "CPU", ctemp) : 0;
-        var devices = new List<(WirelessBatteryInfo Device, double Width)>();
-        double hidW = 0;
-        if (m.Hid && batteries.Count == 0)
-            hidW = W("—", "HID", null);
-        else if (m.Hid && batteries.Count > 0)
+
+        double rightLimit = buttonsLeft - Math.Max(3, gap * 0.8);
+
+        double mark = Math.Max(14, 27 * baseScale * fit);
+        double left = padL;
+        double contentLeft = left;
+        bool brand = withBrand;
+        if (brand)
         {
-            for (int i = 0; i < shown; i++)
+            contentLeft = left + mark + gap + 1 + gap;
+        }
+        else
+        {
+            contentLeft = left;
+        }
+
+        double valFont = Math.Max(9.6, 14.5 * baseScale * fit);
+        double unitFont = Math.Max(7.2, 9.0 * baseScale * fit);
+        double tempFont = Math.Max(7.6, 9.5 * baseScale * fit);
+        double labelFont = Math.Max(6.2, 8.0 * baseScale * fit);
+        double tracking = labelFont * 0.10;
+        double labelGap = Math.Max(2.4, 4.0 * baseScale * fit);
+        double tile = Math.Max(14, 23 * baseScale * fit);
+        double iconGap = Math.Max(4, 6 * baseScale * fit);
+
+        double clockFont = Math.Max(9.0, 11.5 * baseScale * fit);
+        double clockW = ClockW(p, k, baseScale, fit, clockFont);
+        double chipH = Math.Clamp(28 * baseScale * Math.Max(0.82, fit), 20, 28);
+        double clockIcon = Math.Max(9, 12 * baseScale * fit);
+        double clockPad = Math.Max(5, 9 * baseScale * fit);
+        double clockGap = Math.Max(3, 5 * baseScale * fit);
+        bool showClock = cfg.ShowClock;
+        double clockX = showClock ? rightLimit - clockW : rightLimit;
+        double cursor = showClock ? clockX - gap : rightLimit;
+        // Подсказка клик-сквозь: только на просторной полоске, чтобы не отнимать место
+        // у показателей и не менять поведение адаптива на узких размерах.
+        string hint = w >= 600 ? WidgetTheme.ClickThroughHint(cfg) : "";
+        double hintFont = Math.Clamp(7.8 * baseScale * Math.Max(0.72, fit), 7.0, 8.2);
+        double hintW = hint.Length == 0 ? 0 : TextW(p, hint, hintFont, FontWeights.Medium, "Segoe UI");
+        double hintX = cursor - hintW;
+        double contentRight = hintW > 0 ? hintX - gap : cursor;
+
+        var metrics = new List<Metric>();
+        double MetricsWidth(Metric m)
+        {
+            double mainW = TextW(p, MainText(m), valFont, FontWeights.SemiBold, k.Num);
+            double tempW = 0;
+            if (m.Temp != null)
+                tempW = 3 + TextW(p, TempText(m)!, tempFont, FontWeights.SemiBold, k.Num);
+            double labelW = TrackedWidth(p, m.Label.ToUpper(Loc.Culture), labelFont, FontWeights.Medium, "Segoe UI", tracking);
+            return tile + iconGap + Math.Max(Math.Max(mainW + tempW, labelW), 1);
+        }
+
+        // FPS
+        metrics.Add(new Metric
+        {
+            Kind = "speedo", Main = FpsMain(s), HasUnit = false, Temp = null, Label = "FPS",
+            Accent = k.Tone(3), ValueColor = s.FpsOk ? k.Text : k.Dim, TempColor = k.Dim,
+        });
+        // GPU
+        metrics.Add(new Metric
+        {
+            Kind = "chip", Main = GpuMain(s), HasUnit = s.GpuOk,
+            Temp = showTemps ? GpuTempText(s) : null, Label = "GPU",
+            Accent = k.Tone(0), ValueColor = s.GpuOk ? k.Text : k.Dim,
+            TempColor = s.GpuTempOk ? Painter.TempColor(s.GpuTemp) : k.Dim,
+        });
+        // CPU
+        metrics.Add(new Metric
+        {
+            Kind = "chip", Main = CpuMain(s), HasUnit = s.CpuLoadOk,
+            Temp = showTemps ? CpuTempText(s) : null, Label = "CPU",
+            Accent = k.Tone(1), ValueColor = s.CpuLoadOk ? k.Text : k.Dim,
+            TempColor = s.CpuTempC.HasValue ? Painter.TempColor(s.CpuTempC.Value) : k.Dim,
+        });
+        // HID
+        if (cfg.ShowHidBattery)
+        {
+            if (batteries.Count == 0)
             {
-                // Мышь — основной индикатор и показывается всегда первой. Остальные устройства
-                // занимают свободные места и при нехватке ширины плавно сменяют друг друга.
-                int index = shown >= batteries.Count ? i
-                    : i == 0 ? 0
-                    : 1 + (first + i - 1) % (batteries.Count - 1);
-                var device = batteries[index];
-                double dw = W((device.Percent ?? 0) + "%", DeviceLabel(device), null);
-                devices.Add((device, dw));
-                hidW += dw;
+                metrics.Add(new Metric
+                {
+                    Kind = "hid", Main = "—", HasUnit = false, Temp = null, Label = "HID",
+                    Accent = k.Tone(2), ValueColor = k.Dim, TempColor = k.Dim,
+                });
+            }
+            else
+            {
+                for (int i = 0; i < shown && i < batteries.Count; i++)
+                {
+                    int index = shown >= batteries.Count ? i
+                        : i == 0 ? 0
+                        : 1 + (rotatingFirst + i - 1) % (batteries.Count - 1);
+                    var device = batteries[index];
+                    int pct = Math.Clamp(device.Percent ?? 0, 0, 100);
+                    Color tone = k.Tone(2);
+                    Color value = pct <= 15 ? k.Bad : pct <= 30 ? k.Warn : k.Text;
+                    metrics.Add(new Metric
+                    {
+                        Kind = device.DeviceKind, Main = pct.ToString(CultureInfo.InvariantCulture), HasUnit = true, Temp = null,
+                        Label = DeviceLabel(device), Accent = tone, ValueColor = value, TempColor = k.Dim,
+                    });
+                }
             }
         }
-        int count = (m.Fps ? 1 : 0) + (m.Gpu ? 1 : 0) + (m.Cpu ? 1 : 0) + devices.Count + (m.Hid && batteries.Count == 0 ? 1 : 0);
-        double total = fpsW + gpuW + cpuW + hidW + gap * Math.Max(0, count - 1);
-        bool brand = hd.BrandRight > 0;
-        // Справа кнопки (центр управления, батарея, компакт/развернуть, скрыть), поэтому
-        // контент может занимать место только до левой из них.
-        double rightLimit = (hd.Hide?.X ?? hd.Toggle.X) - 8;
-        // Часы — обязательный элемент при включённой галочке. Они не уступают место метрикам,
-        // но на узкой полоске плашка часов сжимается, чтобы все показатели остались на месте.
-        double clockW = Math.Clamp(w * 0.12, 46, 52), clockGap = 5;
-        double areaLeft = brand ? hd.BrandRight + 15 : hd.Pad;
-        bool showClock = clockEnabled;
-        double areaRight = showClock ? rightLimit - clockW - clockGap : rightLimit;
-        double areaW = Math.Max(1, areaRight - areaLeft);
-        // Свободное место не оставляем дырой по краям: при отсутствии бренда начинаем
-        // от левого поля и равномерно распределяем остаток между показателями.
-        double extraGap = count > 1 ? Math.Max(0, areaW - total) / (count - 1) : 0;
-        double start = brand ? areaLeft + 1 : areaLeft;
+
+        double total = 0;
+        foreach (var m in metrics)
+        {
+            m.Width = MetricsWidth(m);
+            total += m.Width;
+        }
+        if (metrics.Count > 1) total += gap * (metrics.Count - 1);
+        double available = contentRight - contentLeft;
+        if (total > available + 0.5) return null;
+        // Свободное место не копим одной дырой перед часами, а равномерно раздаём
+        // промежуткам между показателями (и после последнего — до часов/подсказки).
+        int gapCount = (brand ? 1 : 0) + Math.Max(0, metrics.Count - 1) + 1;
+        double extra = gapCount > 0 ? Math.Max(0, available - total) / gapCount : 0;
+        double metricsStart = contentLeft + (brand ? extra : 0);
+        double metricGap = gap + extra;
+
         return new Layout
         {
-            Tile = tile, ValueFont = valFont, TempFont = tempFont, LabelFont = labelFont, Gap = gap, IconGap = iconGap, TempGap = tempGap,
-            FpsW = fpsW, GpuW = gpuW, CpuW = cpuW, HidW = hidW, Devices = devices, Total = total, Start = start, ExtraGap = extraGap, Brand = brand,
-            ShowClock = showClock, ClockW = clockW, ClockX = rightLimit - clockW, ContentRight = areaRight, SecondaryTemps = secondaryTemps,
-            ShowFps = m.Fps, ShowGpu = m.Gpu, ShowCpu = m.Cpu,
+            ShowBrand = brand, ShowClock = showClock, Hint = hint, HintX = hintX, HintFont = hintFont,
+            Base = baseScale, Fit = fit, Tile = tile, IconGap = iconGap,
+            ValFont = valFont, UnitFont = unitFont, TempFont = tempFont, LabelFont = labelFont, LabelTracking = tracking, LabelGap = labelGap,
+            Gap = gap, Mark = mark, ChipH = chipH, ChipFont = clockFont, ClockX = clockX, ClockW = clockW,
+            ClockIcon = clockIcon, ClockPad = clockPad, ClockInnerGap = clockGap, ContentLeft = contentLeft, ContentRight = contentRight,
+            MetricsTotal = total, MetricsStart = metricsStart, MetricGap = metricGap,
+            Metrics = metrics, HideRect = hide, ToggleRect = toggle, CenterRect = center, BatteryRect = battery,
+            ClockRect = showClock ? new Rect(clockX, cy - chipH / 2, clockW, chipH) : null,
+        };
+    }
+
+    private static Layout ChooseLayout(Painter p, StudioLook k, double w, double h, SensorSnapshot s, AppSettings cfg,
+        IReadOnlyList<WirelessBatteryInfo> batteries)
+    {
+        double baseScale = Math.Clamp(h / 60.0, 0.66, 1.0);
+        int rotatingFirst = batteries.Count > 1 ? (int)((Environment.TickCount64 / 4000) % (batteries.Count - 1)) : 0;
+        int maxShown = batteries.Count > 0 ? Math.Min(3, batteries.Count) : (cfg.ShowHidBattery ? 1 : 0);
+        int minShown = batteries.Count > 0 ? 1 : (cfg.ShowHidBattery ? 1 : 0);
+        var fits = new[] { 1.0, 0.96, 0.92, 0.88, 0.84, 0.80, 0.76, 0.72, 0.68, 0.64, 0.60 };
+        // Сначала сохраняем температуры CPU/GPU (важная часть и старой, и новой полоски),
+        // и лишь если они физически не помещаются — отказываемся от них. Размер текста
+        // важнее знака бренда: логотип пробуем только в том же масштабе, что и без него.
+        if (w >= 600)
+        {
+            // Просторная полоска (включая эталонные 660×60) — как в HTML-макете: со знаком.
+            foreach (bool temps in new[] { true, false })
+            foreach (bool brandAttempt in new[] { true, false })
+            for (int shown = maxShown; shown >= minShown; shown--)
+            foreach (double fit in fits)
+            {
+                var lay = TryLayout(p, k, w, h, k, s, cfg, batteries, shown, rotatingFirst, temps, brandAttempt, fit, baseScale);
+                if (lay != null) return lay;
+            }
+        }
+        else
+        {
+            // Узкая полоска: знак пробуем только без потери размера текста; свободное
+            // место раздаётся промежуткам, поэтому дыры перед часами не остаётся.
+            foreach (bool temps in new[] { true, false })
+            for (int shown = maxShown; shown >= minShown; shown--)
+            foreach (double fit in fits)
+            foreach (bool brandAttempt in new[] { true, false })
+            {
+                var lay = TryLayout(p, k, w, h, k, s, cfg, batteries, shown, rotatingFirst, temps, brandAttempt, fit, baseScale);
+                if (lay != null) return lay;
+            }
+        }
+        // Крайний случай: ничего не поместилось — оставляем каркас с часами и кнопками.
+        var fallback = TryLayout(p, k, w, h, k, s, cfg, Array.Empty<WirelessBatteryInfo>(), 0, 0, false, false, 0.60, baseScale);
+        return fallback ?? new Layout
+        {
+            ShowBrand = false, ShowClock = false, Base = baseScale, Fit = 0.6, Tile = 14, IconGap = 4,
+            ValFont = 9.6, UnitFont = 7.2, TempFont = 7.6, LabelFont = 6.2, LabelTracking = 0.6, LabelGap = 2.4,
+            Gap = 4, Mark = 14, ChipH = 20, ChipFont = 9, ClockX = w - 14, ClockW = 0, ClockIcon = 9, ClockPad = 5, ClockInnerGap = 3,
+            ContentLeft = 6, ContentRight = w - 76, MetricsStart = 6, MetricGap = 4, ToggleRect = null, CenterRect = null,
         };
     }
 
@@ -138,181 +306,158 @@ internal static class StudioCompact
     {
         Toggle = null; Hide = null; Center = null; Battery = null;
         StudioDraw.Backdrop(p, k, w, h, cfg);
-        var hd = StudioDraw.Header(p, k, w, h, s, cfg, compact: true);
-        Toggle = hd.Toggle; Hide = hd.Hide; Center = hd.Center; Battery = hd.Battery;
-        var m = Read(cfg);
-        // Заряд — полноценный слот полоски, наравне с FPS/ГП/ЦП. Если данных ещё нет,
-        // показываем «—» и сохраняем место стабильным. Часы и бренд уступают ему первыми.
-        m.Hid = cfg.ShowHidBattery;
-        if (!m.Any && !m.Hid && !cfg.ShowClock) return;
-        Layout? lay = null;
-        Metrics chosen = m;
+
         var batteries = cfg.ShowHidBattery
             ? s.WirelessBatteries.Where(b => b.ReportsLevel)
                 .OrderByDescending(b => string.Equals(b.DeviceKind, "mouse", StringComparison.OrdinalIgnoreCase))
                 .Take(3).ToList()
             : new List<WirelessBatteryInfo>();
-        int rotatingFirst = batteries.Count > 1 ? (int)((Environment.TickCount64 / 4000) % (batteries.Count - 1)) : 0;
-        int maxShown = Math.Max(1, batteries.Count);
-        // Приоритеты: кнопки, заряд HID, часы, FPS и ЦП с ГП и температурами — всегда. При нехватке места
-        // сначала уменьшаются шрифты, значки и промежутки, затем сворачиваются лишние HID-устройства.
-        // Ни один основной показатель (FPS, ЦП, ГП, температуры, заряд, часы) не выключается сужением.
-        var attempts = new[] { m };
-        foreach (var candidateMetrics in attempts)
-        foreach (double scale in new[] { 1.0, 0.96, 0.92, 0.88, 0.85, 0.82, 0.79, 0.76, 0.73, 0.70, 0.67, 0.64, 0.61, 0.58, 0.55, 0.52, 0.50 })
-        {
-            for (int shown = maxShown; shown >= 1; shown--)
-            {
-                int first = shown >= batteries.Count ? 0 : rotatingFirst;
-                var cand = MeasureLayout(p, k, w, h, hd, s, candidateMetrics, batteries, shown, first, scale, cfg.ShowClock, secondaryTemps: true);
-                double area = cand.ContentRight - (cand.Brand ? hd.BrandRight + 15 : hd.Pad);
-                if (cand.Total <= area + 0.5) { lay = cand; chosen = candidateMetrics; break; }
-            }
-            if (lay != null) break;
-        }
-        m = chosen;
-        if (lay == null) return;
+        var lay = ChooseLayout(p, k, w, h, s, cfg, batteries);
+        Toggle = lay.ToggleRect; Hide = lay.HideRect; Center = lay.CenterRect; Battery = lay.BatteryRect;
+
         double cy = h / 2;
-        double x = lay.Start;
-        double step = lay.Gap + lay.ExtraGap;
-        if (m.Fps)
+        double gap = lay.Gap;
+
+        // Знак и разделитель (как в HTML-макете, без крупного названия).
+        if (lay.ShowBrand)
         {
-            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, "speedo", k.Tone(3));
-            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, FpsMain(s), null, "FPS",
-                s.FpsOk ? k.Text : k.Dim, k.Tone(3), null);
-            x += lay.FpsW + step;
+            double left = Math.Max(6, 12 * lay.Base * lay.Fit);
+            BrandMark.Draw(p, left, cy - lay.Mark / 2, lay.Mark, BrandPalette.For(k));
+            double sx = left + lay.Mark + gap + 0.5;
+            double sh = Math.Min(h - 16, 26 * lay.Base * lay.Fit);
+            p.Dc.DrawLine(Painter.Stroke(Painter.Br(StudioDraw.A(k.Text, k.Light ? (byte)34 : (byte)22)), 1),
+                new Point(sx, cy - sh / 2), new Point(sx, cy + sh / 2));
         }
-        if (m.Gpu)
+
+        // Метрики.
+        double x = lay.MetricsStart;
+        foreach (var m in lay.Metrics)
         {
-            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, "gpu", k.Tone(0));
-            string main = GpuMain(s, m);
-            string? sec = lay.SecondaryTemps && m.GpuLoad && m.GpuTemp ? GpuTempText(s) : null;
-            Color mainColor = m.GpuLoad ? (s.GpuOk ? k.Text : k.Dim) : (s.GpuTempOk ? Painter.TempColor(s.GpuTemp) : k.Dim);
-            Color? secColor = sec != null ? (s.GpuTempOk ? Painter.TempColor(s.GpuTemp) : k.Dim) : null;
-            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, main, sec, "GPU", mainColor, k.Tone(0), secColor, lay.TempFont, lay.TempGap);
-            x += lay.GpuW + step;
+            DrawMetric(p, k, x, cy, lay, m);
+            x += m.Width + lay.MetricGap;
         }
-        if (m.Cpu)
+
+        // Подсказка клик-сквозь на просторной полоске.
+        if (lay.Hint.Length > 0)
         {
-            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, "cpu", k.Tone(1));
-            string main = CpuMain(s, m);
-            string? sec = lay.SecondaryTemps && m.CpuLoad && m.CpuTemp ? CpuTempText(s) : null;
-            Color mainColor = m.CpuLoad ? k.Text : (s.CpuTempC.HasValue ? Painter.TempColor(s.CpuTempC.Value) : k.Dim);
-            Color? secColor = sec != null ? (s.CpuTempC.HasValue ? Painter.TempColor(s.CpuTempC.Value) : k.Dim) : null;
-            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, main, sec, "CPU", mainColor, k.Tone(1), secColor, lay.TempFont, lay.TempGap);
-            x += lay.CpuW + step;
+            p.DrawText(lay.Hint, lay.HintX, cy - lay.HintFont * 0.68, lay.HintFont,
+                Painter.Br(StudioDraw.A(k.Muted, 215)), FontWeights.Medium, "Segoe UI", 220);
         }
-        if (m.Hid && batteries.Count == 0)
+
+        // Часы-чип.
+        if (lay.ShowClock && lay.ClockRect is Rect clock)
         {
-            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, "hid", k.Tone(4));
-            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, "—", null, "HID",
-                k.Text, k.Tone(4), null);
-            x += lay.HidW + step;
+            Color sky = k.Tone(2);
+            Color bg = StudioDraw.A(sky, k.Light ? (byte)22 : (byte)16);
+            Color border = StudioDraw.A(sky, k.Light ? (byte)70 : (byte)48);
+            p.RoundRect(Painter.Br(bg), Painter.Br(border), 1, clock.X, clock.Y, clock.Width, clock.Height, clock.Height * 0.32);
+            double baseScale = lay.Base;
+            Color ink = k.Light ? Painter.Mix(sky, Colors.Black, 0.38) : Painter.Mix(sky, Colors.White, 0.32);
+            var pen = Painter.Stroke(Painter.Br(StudioDraw.A(ink, (byte)215)), 1.05);
+            double ix = clock.X + lay.ClockPad + lay.ClockIcon / 2;
+            double iy = clock.Y + clock.Height / 2;
+            double ir = lay.ClockIcon * 0.40;
+            p.Dc.DrawEllipse(null, pen, new Point(ix, iy), ir, ir);
+            p.Dc.DrawLine(pen, new Point(ix, iy), new Point(ix, iy - ir * 0.62));
+            p.Dc.DrawLine(pen, new Point(ix, iy), new Point(ix + ir * 0.48, iy + ir * 0.18));
+            string clockText = s.Time.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            double tx = clock.X + lay.ClockPad + lay.ClockIcon + lay.ClockInnerGap;
+            p.DrawText(clockText, tx, iy - lay.ChipFont * 0.68, lay.ChipFont, Painter.Br(ink),
+                FontWeights.Medium, k.Num, clock.Width - (tx - clock.X) - lay.ClockPad);
         }
-        foreach (var (device, deviceW) in lay.Devices)
-        {
-            int pct = Math.Clamp(device.Percent ?? 0, 0, 100);
-            Color tone = pct <= 15 ? Color.FromRgb(248, 113, 113) : pct <= 30 ? Color.FromRgb(251, 191, 36) : k.Tone(4);
-            if (k.Light) tone = Painter.Mix(tone, Colors.Black, 0.24);
-            DrawMetric(p, k, x, cy, lay.Tile, lay.IconGap, lay.ValueFont, lay.TempFont, lay.LabelFont, lay.Gap, device.DeviceKind, tone);
-            DrawMetricText(p, k, x + lay.Tile + lay.IconGap, cy, lay.ValueFont, lay.LabelFont, pct + "%", null, DeviceLabel(device),
-                k.Text, tone, null);
-            x += deviceW + step;
-        }
-        if (lay.ShowClock)
-        {
-            double chipH = Math.Clamp(h * 0.34, 18, 21);
-            p.RoundRect(StudioDraw.Gradient(StudioDraw.A(k.Accent2, (byte)(k.Light ? 24 : 30)), StudioDraw.A(k.Accent, (byte)(k.Light ? 18 : 24)), 25), Painter.Br(StudioDraw.A(k.Accent, (byte)(k.Light ? 135 : 125))), 1, lay.ClockX, cy - chipH / 2, lay.ClockW, chipH, chipH * 0.32);
-            p.DrawTextCenteredIn(s.Time.ToString("HH:mm:ss", CultureInfo.InvariantCulture), lay.ClockX + lay.ClockW / 2, cy - 0.1, Math.Clamp(h * 0.165, 9.0, 10.0), Painter.Br(k.Text), FontWeights.Bold, "Bahnschrift", lay.ClockW - 4);
-        }
+
+        // Кнопки окна.
+        double bs = lay.ToggleRect?.Width ?? ButtonSize(lay.Base, lay.Fit);
+        if (lay.CenterRect is Rect c)
+            StudioDraw.DrawButton(p, c.X, c.Y, bs, k.Accent, k.Accent2, k.Light, StudioGlyph.Center, k.Flavor);
+        if (lay.BatteryRect is Rect b)
+            StudioDraw.DrawButton(p, b.X, b.Y, bs, k.Accent2, k.Accent, k.Light, StudioGlyph.Battery, k.Flavor, cfg.ShowHidBattery);
+        if (lay.ToggleRect is Rect t)
+            StudioDraw.DrawButton(p, t.X, t.Y, bs, k.Accent2, k.Accent, k.Light, StudioGlyph.Down, k.Flavor);
+        if (lay.HideRect is Rect hd)
+            StudioDraw.DrawButton(p, hd.X, hd.Y, bs, k.Accent, k.Accent2, k.Light, StudioGlyph.Hide, k.Flavor);
     }
 
-    private static void DrawMetricText(Painter p, StudioLook k, double x, double cy, double valFont, double labelFont, string main, string? secondary, string label,
-        Color mainColor, Color accent, Color? secondaryColor, double tempFont = 0, double tempGap = 0)
+    private static void DrawMetric(Painter p, StudioLook k, double x, double cy, Layout lay, Metric m)
     {
-        double mainW = p.MakeText(main, valFont, Painter.Br(mainColor), FontWeights.Bold, k.Num).Width;
-        double labelH = labelFont * 1.20;
-        double blockH = valFont * 1.02 + 1.0 + labelH;
-        double top = cy - blockH / 2 + 0.1;
-        p.DrawText(main, x, top, valFont, Painter.Br(mainColor), FontWeights.Bold, k.Num);
-        if (secondary != null)
+        double tile = lay.Tile;
+        DrawTile(p, k, x, cy - tile / 2, tile, m.Kind, m.Accent);
+        double textX = x + tile + lay.IconGap;
+        double valueTop;
+        double labelTop;
+        double blockH = lay.ValFont + lay.LabelGap + lay.LabelFont;
+        valueTop = cy - blockH / 2;
+        labelTop = valueTop + lay.ValFont + lay.LabelGap;
+        double mainW = p.DrawText(MainText(m), textX, valueTop, lay.ValFont, Painter.Br(m.ValueColor),
+            FontWeights.SemiBold, k.Num, 200);
+        double vx = textX + mainW;
+        if (m.Temp != null)
         {
-            // Температура — цветной акцент справа от нагрузки, на одной оптической линии.
-            double secY = top + (valFont - tempFont) * 0.92 + 0.4;
-            p.DrawText(secondary, x + mainW + tempGap, secY, tempFont, Painter.Br(secondaryColor ?? k.Dim), FontWeights.Bold, k.Num);
+            var tempInk = m.TempColor;
+            p.DrawText(TempText(m)!, vx + 3, valueTop + 0.3, lay.TempFont, Painter.Br(tempInk),
+                FontWeights.SemiBold, k.Num, 80);
         }
-        Color lac = k.Light ? Painter.Mix(accent, Colors.Black, 0.26) : Painter.Mix(accent, Colors.White, 0.08);
-        p.DrawText(label, x + 0.25, top + valFont * 1.02 + 1.0, labelFont, Painter.Br(Painter.Mix(lac, k.Muted, 0.45)), FontWeights.SemiBold, "Segoe UI");
+        Color labelColor = k.Light ? Painter.Mix(k.Muted, k.Text, 0.25) : StudioDraw.A(k.Muted, 235);
+        StudioDraw.Tracked(p, m.Label.ToUpper(Loc.Culture), textX + 0.3, labelTop, lay.LabelFont, labelColor,
+            FontWeights.Medium, "Segoe UI", lay.LabelTracking);
     }
 
-    private static void DrawMetric(Painter p, StudioLook k, double x, double cy, double tile, double iconGap, double valFont, double tempFont, double labelFont, double gap, string kind, Color accent)
+    private static string MainText(Metric m) => m.Main + (m.HasUnit ? "%" : "");
+
+    private static string? TempText(Metric m)
+        => m.Temp == null ? null : m.Temp == "—" ? "—" : m.Temp + "°";
+
+    private static void DrawTile(Painter p, StudioLook k, double x, double y, double tile, string kind, Color accent)
     {
-        double ty = cy - tile / 2;
-        var top = Painter.Mix(accent, k.BgTop, 0.10);
-        var bottom = k.Light ? Painter.Mix(accent, k.BgTop, 0.06) : Painter.Mix(accent, k.BgTop, 0.52);
-        p.RoundRect(StudioDraw.Gradient(StudioDraw.A(top, (byte)(k.Light ? 34 : 42)), StudioDraw.A(bottom, (byte)(k.Light ? 22 : 72)), 60),
-            Painter.Br(StudioDraw.A(accent, (byte)(k.Light ? 130 : 135))), 1.05, x, ty, tile, tile, tile * 0.29);
-        Color ink = k.Light ? Painter.Mix(accent, Colors.Black, 0.25) : Painter.Mix(accent, Colors.White, 0.22);
-        var pen = Painter.Stroke(Painter.Br(ink), Math.Max(1.3, tile * 0.068));
-        double cx = x + tile / 2, cyy = cy;
+        double cy = y + tile / 2;
+        double cx = x + tile / 2;
+        Color fill = StudioDraw.A(accent, k.Light ? (byte)24 : (byte)30);
+        Color line = StudioDraw.A(accent, k.Light ? (byte)74 : (byte)68);
+        p.RoundRect(Painter.Br(fill), Painter.Br(line), 1, x, y, tile, tile, tile * 0.30);
+        Color ink = TileInk(k, accent);
+        var pen = Painter.Stroke(Painter.Br(ink), Math.Max(1.25, tile * 0.062));
         if (kind == "speedo")
         {
-            // Спидометр: дуга и стрелка.
-            double r = tile * 0.24;
+            double r = tile * 0.235;
             var geo = new StreamGeometry();
             using (var g = geo.Open())
             {
-                g.BeginFigure(new Point(cx - r, cyy + r * 0.42), false, false);
-                g.ArcTo(new Point(cx + r, cyy + r * 0.42), new Size(r * 1.03, r * 1.03), 0, true, SweepDirection.Clockwise, true, true);
+                g.BeginFigure(new Point(cx - r, cy + r * 0.42), false, false);
+                g.ArcTo(new Point(cx + r, cy + r * 0.42), new Size(r * 1.03, r * 1.03), 0, true, SweepDirection.Clockwise, true, true);
             }
             geo.Freeze();
             p.Dc.DrawGeometry(null, pen, geo);
-            p.Dc.DrawLine(pen, new Point(cx, cyy + r * 0.26), new Point(cx + r * 0.55, cyy - r * 0.42));
+            p.Dc.DrawLine(pen, new Point(cx, cy + r * 0.26), new Point(cx + r * 0.55, cy - r * 0.42));
         }
-        else if (kind == "gpu")
+        else if (kind == "chip")
         {
-            double bw = tile * 0.56, bh = tile * 0.38;
-            double bx = cx - bw / 2, by = cyy - tile * 0.235;
-            var rp = new RectangleGeometry(new Rect(bx, by, bw, bh), tile * 0.075, tile * 0.075);
-            p.Dc.DrawGeometry(null, pen, rp);
-            // Небольшой индикатор видеокарты внутри.
-            double r2 = tile * 0.06;
-            p.Dc.DrawEllipse(Painter.Br(ink), null, new Point(cx - bw * 0.24, cyy - tile * 0.02), r2, r2);
-            p.Dc.DrawLine(pen, new Point(cx - bw * 0.06, cyy - tile * 0.045), new Point(cx + bw * 0.26, cyy - tile * 0.045));
-            p.Dc.DrawLine(pen, new Point(cx, by + bh), new Point(cx, by + bh + tile * 0.075));
-            p.Dc.DrawLine(pen, new Point(bx + bw * 0.32, by + bh + tile * 0.075), new Point(bx + bw * 0.68, by + bh + tile * 0.075));
-        }
-        else if (kind is "mouse" or "keyboard" or "headphones" or "gamepad")
-        {
-            // В компактной полоске устройство узнаётся по своей форме: мышь, клавиатура или наушники.
-            StudioDraw.DrawDeviceIcon(p, kind, ink, cx, cyy + 0.3);
-        }
-        else if (kind == "hid")
-        {
-            // Батарея: контур с выступом и заполнением.
-            double bw = tile * 0.54, bh = tile * 0.30;
-            double r = Math.Max(1, tile * 0.055);
-            p.Dc.DrawRoundedRectangle(null, pen, new Rect(cx - bw / 2, cyy - bh / 2, bw - r, bh), r, r);
-            p.Dc.DrawRoundedRectangle(Painter.Br(ink), null, new Rect(cx - bw / 2 + bw - r + 1.2, cyy - bh * 0.22, r, bh * 0.44), r * 0.4, r * 0.4);
-            double fill = Math.Max(0, (bw - r - tile * 0.14) * 0.78);
-            p.Dc.DrawRoundedRectangle(Painter.Br(ink), null, new Rect(cx - bw / 2 + tile * 0.07, cyy - bh / 2 + tile * 0.065, Math.Max(tile * 0.07, fill), bh - tile * 0.13), r * 0.6, r * 0.6);
-        }
-        else
-        {
-            double s = tile * 0.39;
-            var rp = new RectangleGeometry(new Rect(cx - s / 2, cyy - s / 2, s, s), tile * 0.07, tile * 0.07);
+            double s = tile * 0.36;
+            var rp = new RectangleGeometry(new Rect(cx - s / 2, cy - s / 2, s, s), tile * 0.06, tile * 0.06);
             p.Dc.DrawGeometry(null, pen, rp);
             double i = s * 0.38;
-            p.RoundRect(Painter.Br(ink), null, 0, cx - i / 2, cyy - i / 2, i, i, tile * 0.03);
+            p.RoundRect(Painter.Br(ink), null, 0, cx - i / 2, cy - i / 2, i, i, tile * 0.03);
             double off = s / 2, step = s / 4, pinLen = tile * 0.075;
             for (int j = 0; j < 3; j++)
             {
                 double d = -off + j * step;
-                p.Dc.DrawLine(pen, new Point(cx + d, cyy - off), new Point(cx + d, cyy - off - pinLen));
-                p.Dc.DrawLine(pen, new Point(cx + d, cyy + off), new Point(cx + d, cyy + off + pinLen));
-                p.Dc.DrawLine(pen, new Point(cx - off, cyy + d), new Point(cx - off - pinLen, cyy + d));
-                p.Dc.DrawLine(pen, new Point(cx + off, cyy + d), new Point(cx + off + pinLen, cyy + d));
+                p.Dc.DrawLine(pen, new Point(cx + d, cy - off), new Point(cx + d, cy - off - pinLen));
+                p.Dc.DrawLine(pen, new Point(cx + d, cy + off), new Point(cx + d, cy + off + pinLen));
+                p.Dc.DrawLine(pen, new Point(cx - off, cy + d), new Point(cx - off - pinLen, cy + d));
+                p.Dc.DrawLine(pen, new Point(cx + off, cy + d), new Point(cx + off + pinLen, cy + d));
             }
+        }
+        else if (kind is "mouse" or "keyboard" or "headphones" or "gamepad")
+        {
+            StudioDraw.DrawDeviceIcon(p, kind, ink, cx, cy + 0.3);
+        }
+        else if (kind == "hid")
+        {
+            double bw = tile * 0.50, bh = tile * 0.28;
+            double r = Math.Max(1, tile * 0.05);
+            p.Dc.DrawRoundedRectangle(null, pen, new Rect(cx - bw / 2, cy - bh / 2, bw - r, bh), r, r);
+            p.Dc.DrawRoundedRectangle(Painter.Br(ink), null, new Rect(cx - bw / 2 + bw - r + 1.2, cy - bh * 0.22, r, bh * 0.44), r * 0.4, r * 0.4);
+            double fillW = Math.Max(tile * 0.07, (bw - r - tile * 0.14) * 0.78);
+            p.Dc.DrawRoundedRectangle(Painter.Br(ink), null, new Rect(cx - bw / 2 + tile * 0.07, cy - bh / 2 + tile * 0.06, fillW, bh - tile * 0.12), r * 0.6, r * 0.6);
         }
     }
 }

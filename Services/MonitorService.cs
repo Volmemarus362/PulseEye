@@ -126,6 +126,22 @@ public sealed class MonitorService : IDisposable
         EnqueueCommand(() => _fan.SetPolicy(policy, ReadFanInputs(), waitForHelper));
 
     /// <summary>Лимит мощности GPU в процентах от штатного; null — вернуть штатный. <paramref name="waitForHelper"/> — дождаться помощника, если его нет.</summary>
+    internal Task<FanCommandResult> ApplyProfilePowerAsync(ProfileAction action, bool waitForHelper) =>
+        EnqueueCommand(() =>
+        {
+            var origin = action.Origin;
+            if (origin == null || !_gpu.TryRead(out var g) ||
+                (origin.Milliwatts > 0 && origin.DeviceId != g.DeviceId))
+                return new FanCommandResult(false, "Точный возврат лимита GPU невозможен", null);
+            var result = _fan.SetPowerLimitPercent(action.SetGpuPowerLimitPercent, g, waitForHelper,
+                action.Returning && origin.Milliwatts > 0 ? origin.Milliwatts : null);
+            if (!result.Ok || !action.Returning) return result;
+            if (!_gpu.TryRead(out var check) || !origin.Matches(new SensorSnapshot
+                { GpuDeviceId = check.DeviceId, GpuPowerDefaultW = check.PowerDefaultW, GpuPowerLimitW = check.PowerLimitW }))
+                return new FanCommandResult(false, "Точный возврат лимита GPU невозможен", null);
+            return result;
+        });
+
     public Task<FanCommandResult> SetGpuPowerLimitPercentAsync(int? percent, bool waitForHelper = false) =>
         EnqueueCommand(() =>
         {
@@ -251,6 +267,8 @@ public sealed class MonitorService : IDisposable
         catch { }
     }
 
+    private DateTime _nextTickError;
+    internal DateTime LastMeasurementUtc { get; private set; }
     internal void Tick()
     {
         if (_stopped || Interlocked.CompareExchange(ref _ticking, 1, 0) != 0) return;
@@ -259,6 +277,7 @@ public sealed class MonitorService : IDisposable
             if (PotatoMode)
             {
                 var light = BuildPotatoSnapshot();
+                LastMeasurementUtc = DateTime.UtcNow;
                 Latest = light;
                 ConfirmManualPowerLimit(light);
                 Updated?.Invoke(light);
@@ -267,13 +286,18 @@ public sealed class MonitorService : IDisposable
             _cpuOk = _cpu.Sample();
             _memory.Sample();
             var snapshot = BuildSnapshot();
+            LastMeasurementUtc = DateTime.UtcNow;
             Latest = snapshot;
             ConfirmManualPowerLimit(snapshot);
             Updated?.Invoke(snapshot);
         }
-        catch
+        catch (Exception ex)
         {
-            // Один сбой датчика не должен ронять виджет.
+            if (DateTime.UtcNow >= _nextTickError)
+            {
+                _nextTickError = DateTime.UtcNow.AddMinutes(1);
+                SettingsService.Note($"Monitor.Tick {ex.TargetSite?.DeclaringType?.Name}: {ex.GetType().Name}, UTC={LastMeasurementUtc:O}");
+            }
         }
         finally { Interlocked.Exchange(ref _ticking, 0); }
     }
@@ -319,7 +343,10 @@ public sealed class MonitorService : IDisposable
             s.GpuTempSensorAvailable = g.TempC > 0;
             // A3: без этих полей профиль при выходе из игры подставлял штатный лимит вместо исходного.
             s.GpuPowerLimitW = g.PowerLimitW;
+            s.GpuDeviceId = g.DeviceId;
             s.GpuPowerDefaultW = g.PowerDefaultW;
+            s.GpuPowerMinW = g.PowerMinW;
+            s.GpuPowerMaxW = g.PowerMaxW;
         }
         else s.GpuStatus = _gpu.Status;
 
@@ -407,6 +434,7 @@ public sealed class MonitorService : IDisposable
             s.GpuPowerLimitW = g.PowerLimitW;
             s.GpuPowerMinW = g.PowerMinW;
             s.GpuPowerMaxW = g.PowerMaxW;
+            s.GpuDeviceId = g.DeviceId;
             s.GpuPowerDefaultW = g.PowerDefaultW;
             s.GpuEnforcedPowerLimitW = g.EnforcedPowerLimitW;
             s.GpuThermalSlowdownC = g.ThermalSlowdownTempC;
@@ -458,6 +486,7 @@ public sealed class MonitorService : IDisposable
                 _processCacheCount = top;
             }
             var ps = _processCache;
+            s.AllProcesses = ps.All;
             s.TopProcesses = ps.TopCpu;
             s.TopProcessesGpu = ps.TopGpu;
             s.TopProcessesRam = ps.TopRam;
@@ -570,6 +599,7 @@ public sealed class MonitorService : IDisposable
             s.FrametimeMs = p.FrametimeMs;
             s.Low1Fps = p.Low1Fps;
             s.Low01Fps = p.Low01Fps;
+            s.FpsRepeated = !fresh;
             s.GpuBusyMs = p.GpuBusyMs;
             s.WorstFrameMs = p.WorstFrameMs;
             s.BottleneckLabel = ClassifyBottleneck(p.FrametimeMs, p.GpuBusyMs);

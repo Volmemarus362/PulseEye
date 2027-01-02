@@ -33,11 +33,13 @@ internal static class ThemeTests
                 ThemesInEveryLanguage();
                 HeaderHint();
                 SensorsAndDisks();
+                MissingReadings();
                 Descriptions();
                 TrayMenu();
                 CompactStripCore();
                 CompactBatteryAndBrand();
                 TaskbarStrip();
+                NarrowStripAndHiddenWindow();
             }
             catch (Exception ex) { error = ex; }
             finally
@@ -257,6 +259,40 @@ internal static class ThemeTests
         }
     }
 
+    private static void NarrowStripAndHiddenWindow()
+    {
+        foreach (double dpi in new[] { 1.0, 1.25, 1.5, 2.0 })
+        {
+            var cfg = new AppSettings { TaskbarStripStyle = "curve", TaskbarStripMetrics = TaskbarStripCatalog.All.ToList() };
+            cfg.Normalize();
+            double RenderWidth(double budget)
+            {
+                var visual = new DrawingVisual();
+                using var dc = visual.RenderOpen();
+                return TaskbarStripView.Render(new Painter(dc, dpi), 24, new SensorSnapshot
+                    { CpuLoad = 78, CpuTempC = 67, GpuOk = true, GpuLoad = 99, RamTotalGb = 16, RamLoadPercent = 45 }, cfg, budget);
+            }
+            double full = RenderWidth(double.PositiveInfinity);
+            double narrow = RenderWidth(Math.Floor(140 / dpi));
+            T.Check(narrow > 0 && narrow * dpi <= 140 && full * dpi > 140 && RenderWidth(double.PositiveInfinity) == full,
+                $"strip: 140 physical pixels and automatic recovery at scale {dpi}");
+        }
+        using var monitor = new MonitorService();
+        var settings = new AppSettings { WidgetDisabled = true, HotkeysEnabled = true };
+        settings.Normalize();
+        var window = new MainWindow(monitor, settings, () => { });
+        try
+        {
+            var helper = new System.Windows.Interop.WindowInteropHelper(window);
+            var hwnd = helper.Handle;
+            T.Check(hwnd != IntPtr.Zero && !window.IsVisible, "cold disabled widget creates hidden message window");
+            window.SyncWidgetVisibility();
+            window.RefreshFromSettings();
+            T.Check(helper.Handle == hwnd && !window.IsVisible, "settings refresh keeps one hotkey window");
+        }
+        finally { window.Close(); }
+    }
+
     private static void StripPlacement()
     {
         var screen = new Rectangle(0, 0, 1920, 1080);
@@ -268,15 +304,23 @@ internal static class ThemeTests
             TaskbarStripWindow.Place(bar, notify, monitors, scale, size ?? strip, appRight);
         void Same(Rectangle? got, Rectangle? want, string name) => T.Check(got == want, $"strip: {name} (got {got?.ToString() ?? "hidden"})");
 
-        Same(At(new(0, 1040, 1920, 40), tray, one), new Rectangle(1390, 1045, 300, 30), "bottom bar, left of the tray");
-        Same(At(new(0, 1020, 1920, 60), new(1700, 1020, 220, 60), one, 1.5), new Rectangle(1385, 1035, 300, 30), "150 % scale");
-        Same(At(new(0, 0, 1920, 40), new(1700, 0, 220, 40), one), new Rectangle(1390, 5, 300, 30), "top bar");
-        Same(At(new(0, 1040, 1920, 40), Rectangle.Empty, one), new Rectangle(1610, 1045, 300, 30), "tray not found: end of the bar");
-        Same(At(new(0, 1040, 1920, 40), new(200, 1040, 1720, 40), one), new Rectangle(10, 1045, 300, 30), "a wide tray does not push the strip off the bar");
+        Same(At(new(0, 1040, 1920, 40), tray, one, appRight: 1130), new Rectangle(1390, 1045, 300, 30), "bottom bar, left of the tray");
+        Same(At(new(0, 1020, 1920, 60), new(1700, 1020, 220, 60), one, 1.5, appRight: 1130), new Rectangle(1385, 1035, 300, 30), "150 % scale");
+        Same(At(new(0, 0, 1920, 40), new(1700, 0, 220, 40), one, appRight: 1130), new Rectangle(1390, 5, 300, 30), "top bar");
+        Same(At(new(0, 1040, 1920, 40), Rectangle.Empty, one, appRight: 1130), new Rectangle(1610, 1045, 300, 30), "tray not found: end of the bar");
+        Same(At(new(0, 1040, 1920, 40), new(200, 1040, 1720, 40), one, appRight: 1130), null, "a tray over the app band leaves no corridor");
         Same(At(new(0, 1040, 1920, 40), tray, one, size: new Size(560, 30), appRight: 1130), new Rectangle(1140, 1045, 560, 30),
             "a wide strip starts to the right of the centred app icons, not on top of them");
         Same(At(new(0, 1040, 1920, 40), tray, one, size: new Size(300, 30), appRight: 1130), new Rectangle(1390, 1045, 300, 30),
             "app band does not move a strip that already fits");
+        T.Check(TaskbarStripWindow.PlaceOnBar(new Rectangle(0, 720, 1024, 48), new Rectangle(800, 720, 224, 48), one, 1, new Size(312, 24), 0) == null
+            && TaskbarStripWindow.PlaceOnBar(new Rectangle(0, 720, 1024, 48), new Rectangle(800, 720, 224, 48), one, 1, new Size(312, 24), 640) == null,
+            "review 13: unknown or measured app band hides the strip instead of covering icons");
+        Same(At(new(0, 720, 1024, 48), new(800, 720, 224, 48), one, size: new Size(312, 24), appRight: 640), null,
+            "review 13: measured app band, corridor too narrow for the strip");
+        Same(At(new(0, 720, 1024, 48), new(800, 720, 224, 48), one, size: new Size(120, 24), appRight: 640), new Rectangle(670, 732, 120, 24),
+            "review 13: strip sits to the right of the measured app band");
+        Same(At(new(0, 1040, 1920, 40), tray, one, appRight: 1700), null, "app band reaching the tray hides the strip");
         Same(At(new(0, 0, 62, 1080), new(0, 900, 62, 180), one), new Rectangle(72, 1040, 300, 30), "left bar: beside it");
         Same(At(new(1858, 0, 62, 1080), new(1858, 900, 62, 180), one), new Rectangle(1548, 1040, 300, 30), "right bar: beside it");
 
@@ -290,11 +334,11 @@ internal static class ThemeTests
         Same(At(new(5000, 5000, 1920, 40), tray, one), null, "bar outside every monitor");
 
         var second = new Rectangle(-2560, -200, 2560, 1440);
-        Same(At(new(-2560, 1200, 2560, 40), new(-300, 1200, 300, 40), new[] { screen, second }), new Rectangle(-610, 1205, 300, 30), "monitor with negative coordinates");
+        Same(At(new(-2560, 1200, 2560, 40), new(-300, 1200, 300, 40), new[] { screen, second }, appRight: -1000), new Rectangle(-610, 1205, 300, 30), "monitor with negative coordinates");
 
         foreach (var bar in new[] { new Rectangle(0, 1040, 1920, 40), new Rectangle(0, 0, 1920, 40), new Rectangle(0, 0, 62, 1080), new Rectangle(1858, 0, 62, 1080) })
         {
-            var placed = At(bar, Rectangle.Empty, one);
+            var placed = At(bar, Rectangle.Empty, one, appRight: bar.Height > bar.Width ? 0 : 1130);
             T.Check(placed is { } r && screen.Contains(r) && bar.Contains(TaskbarStripWindow.BarProbe(bar, r)), $"strip stays on the monitor and the probe point is on the bar: {bar}");
         }
     }
@@ -363,6 +407,68 @@ internal static class ThemeTests
         var texts2 = drawn2.Select(d => d.Text).ToList();
         T.Check(texts2.Any(t => t == "97%") && texts2.Any(t => t == "63%") && texts2.Count(t => t == "—") >= 2 && !texts2.Any(t => Regex.IsMatch(t, @"^0\s*°")),
             $"compact strip: missing temperature sensors show dashes, not 0° [{string.Join(" | ", texts2)}]");
+    }
+
+    /// <summary>
+    /// Пока драйвер не отдал загрузку ЦП/ядра и объём ОЗУ, темы показывают прочерк
+    /// и не заливают шкалы нулями: настоящий ноль остаётся числом.
+    /// </summary>
+    private static void MissingReadings()
+    {
+        Loc.SetLanguage("ru");
+        var s = Sample();
+        s.CpuLoadOk = false;
+        s.CpuCores = Array.Empty<double>();
+        s.CpuTempC = null;
+        s.RamTotalGb = 0;
+        s.RamUsedGb = 0;
+        s.RamLoadPercent = 0;
+        s.RamSpeedText = "—";
+        s.RamConfigText = "";
+        var bad = new SortedSet<string>();
+        var withoutDash = new SortedSet<string>();
+        foreach (var theme in ThemeRegistry.All)
+        {
+            bool wide = theme.Id.StartsWith("horizon");
+            foreach (var (name, w, h) in new[]
+            {
+                ("full", 0.0, 0.0),
+                ("dense", wide ? 520.0 : 344.0, wide ? 150.0 : 170.0),
+            })
+            {
+                var cfg = Settings(theme.Id, "ru");
+                var (drawn, _, _) = Render(theme, s, cfg, w, h);
+                string where = $"{theme.Id}/{name}: ";
+                bool dash = false;
+                foreach (var d in drawn)
+                {
+                    if (d.Text == "—") dash = true;
+                    bool coresZero = d.Text.Contains("ПОТОКОВ", StringComparison.OrdinalIgnoreCase) && d.Text.TrimStart().StartsWith('0');
+                    if (d.Text == "0%" || d.Text == "0" || d.Text.Contains("0,0 / 0,0") || coresZero) bad.Add(where + d.Text);
+                }
+                if (!dash) withoutDash.Add(where);
+            }
+        }
+        T.Check(bad.Count == 0, $"missing CPU/RAM readings: no fake 0% or 0,0 / 0,0 GB in any theme {List(bad)}");
+        T.Check(withoutDash.Count == 0, $"missing CPU/RAM readings: every theme shows a dash {List(withoutDash)}");
+
+        // Плиточная сводка (StudioDense) — отдельно: строка ядер остаётся на месте с прочерком.
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var build = typeof(StudioDense).GetMethod("Build", flags)!;
+        var rows = (List<DenseItem>)build.Invoke(null, new object[] { s, Settings("graphite", "ru"), new StudioLook() })!;
+        var coresRow = rows.FirstOrDefault(r => r.Visual == DenseVisual.Cores);
+        T.Check(coresRow != null && coresRow.Value == "—" && coresRow.Cores == null, $"missing CPU/RAM readings: dense CPU cores row shows a dash ({coresRow?.Value})");
+        var ramRow = rows.FirstOrDefault(r => r.Label == Loc.T("ОЗУ · ЗАНЯТО"));
+        T.Check(ramRow != null && ramRow.Value == "—", $"missing CPU/RAM readings: dense RAM row shows a dash ({ramRow?.Value})");
+
+        // Настоящий ноль загрузки ЦП по-прежнему число.
+        var zero = Sample();
+        zero.CpuLoad = 0;
+        zero.CpuLoadOk = true;
+        zero.CpuCores = Array.Empty<double>();
+        var zeroRows = (List<DenseItem>)build.Invoke(null, new object[] { zero, Settings("graphite", "ru"), new StudioLook() })!;
+        var zeroCores = zeroRows.First(r => r.Visual == DenseVisual.Cores);
+        T.Check(zeroCores.Value == "0%" && zeroCores.Cores == null, $"real zero CPU load stays a number in dense tiles ({zeroCores.Value})");
     }
 
     /// <summary>Мини-полоска на панели задач: стили и отключаемые показатели.</summary>
